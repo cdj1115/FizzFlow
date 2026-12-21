@@ -1,0 +1,52 @@
+# 微泡音乐 (FizzFlow)
+
+一款专为上下班通勤场景设计的轻量、零广告 Android 音乐播放器（v1.0.0）：采用「汽水灵感沉浸式上下滑」交互、60fps 旋转黑胶写真唱盘与封面动态取色流光背景，并采用「播放器与音源解耦」的开放架构。
+
+## 核心特性（v1.0.0）
+
+- **沉浸式上下滑发现页 & 旋转黑胶唱盘**：
+  - 全屏单手上下滑动无缝切歌，双击红心收藏，2.5dp 极细可拖拽进度条与底部中置圆形环形进度播放键；
+  - 60fps 丝滑旋转黑胶唱盘（暂停不回弹）与高清封面/写真照轮换，支持「极光暗夜」与「汽水莫兰迪」双背景风格及专辑封面动态流光染色；
+  - 打开 App 按早/午/晚实时时段自动弹出贴心通勤问候。
+- **15 种听歌模式抽屉 & 动态热歌轮换**：
+  - 左侧滑出「听歌模式」抽屉：内置「流行模式 / 熟悉模式 / 新鲜模式」3 大主模式与「华语流行 / 抖音热曲 / 通勤必听 / 深夜 EMO / 国风雅韵 / DJ 电音」等 12 个场景频道；
+  - 基于公开榜单 RSS 与热词抽样并发引擎，国内移动网络秒开，支持随时点击「换一批」刷新不重样歌单。
+- **播放器与音源解耦（多源自由接入）**：
+  - **自定义音源 / 歌单订阅（MusicFree 风格契约）**：支持订阅 `.m3u` / `.m3u8` / `.json` 在线音乐歌单，或配置带 `{query}` 的自定义 JSON 搜索接口将 30 秒试听副歌自动升级为完整全曲；
+  - **私人云曲库直连（WebDAV + Navidrome / Subsonic）**：支持连接 Alist（挂载网盘）、坚果云、群晖/绿联/极空间 NAS 的 WebDAV 服务，以及 OpenSubsonic 1.16.1 音乐服务器，不占手机存储直接流播；
+  - **本地音乐扫描**：自动扫描手机 `MediaStore` 本地无损/MP3 曲库，支持按文件夹过滤与短音频过滤。
+- **逐行同步动态歌词（LRCLIB 开放词库）**：
+  - 单击唱盘一键切换「唱盘 / 逐行滚动歌词」视图；
+  - 四级歌词加载管线（Room 本地缓存 → 同名 `.lrc` 歌词 → LRCLIB 自动评分匹配 → 手动搜词绑定），支持点击任意一句歌词跳转进度。
+- **原生通勤护航 & 实时耳机音效**：
+  - 基于 AndroidX Media3（`ExoPlayer` + `OkHttp` + `HLS` + `MediaSessionService`），支持后台播放、系统锁屏媒体卡片、蓝牙/有线耳机按键切歌、拔耳机自动暂停、睡眠定时关闭；
+  - 绑定系统原生 `Equalizer` 与 `BassBoost`，内置「原声直通 / 地铁低音增强 / 清澈华语人声 / 深夜柔和暖声」4 档实时 EQ 音效；
+  - 支持本地模拟账号登录（手机号 / 微信 / QQ）与自定义相册头像裁剪。
+
+## 技术栈
+
+- **UI**：Kotlin 2.0 + Jetpack Compose (Material 3) + Coil + Palette 动态取色
+- **播放内核**：AndroidX Media3 1.5 (`ExoPlayer`, `MediaSessionService`, `OkHttpDataSource`) + Android `audiofx` (`Equalizer`, `BassBoost`)
+- **本地存储**：Room Database（收藏、歌单、最近播放、歌词缓存）+ Preferences DataStore
+- **最低系统要求**：Android 8.0+ (`minSdk = 26`, `targetSdk = 35`)
+
+## 本地构建
+
+1. 安装 **JDK 17** 与 **Android SDK Platform 35 / Build-Tools 35.0.0**。
+2. 在项目根目录执行：
+
+```bash
+# 编译 Debug 测试包
+./gradlew testDebugUnitTest assembleDebug
+
+# 编译 Release 正式压缩包（若配置了本地 keystore.properties 则自动使用正式签名）
+./gradlew testReleaseUnitTest assembleRelease
+```
+
+> 如需使用自己的正式签名，可在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，不会提交到仓库）：
+> ```properties
+> storeFile=keystore/your-release.jks
+> storePassword=your_store_password
+> keyAlias=your_key_alias
+> keyPassword=your_key_password
+> ```

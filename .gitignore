@@ -1,0 +1,29 @@
+# Gradle & Kotlin build caches
+.gradle/
+.kotlin/
+build/
+**/build/
+
+# Local environment & Android Studio IDE files
+local.properties
+.idea/
+*.iml
+*.ipr
+*.iws
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing keys & credentials (never commit to Git)
+keystore/
+keystore.properties
+*.jks
+*.keystore
+
+# Keep Gradle Wrapper jar tracked
+!gradle/wrapper/gradle-wrapper.jar
+
+# OS files
+.DS_Store
+Thumbs.db

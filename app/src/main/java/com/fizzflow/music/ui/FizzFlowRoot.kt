@@ -1,0 +1,451 @@
+package com.fizzflow.music.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fizzflow.music.data.source.LocalMediaStoreSource
+import com.fizzflow.music.model.Playlist
+import com.fizzflow.music.model.Song
+import com.fizzflow.music.model.ThemePreset
+import com.fizzflow.music.ui.components.AddToPlaylistSheet
+import com.fizzflow.music.ui.components.AmbientFlowBackground
+import com.fizzflow.music.ui.components.AudioEffectSheet
+import com.fizzflow.music.ui.components.AvatarPickerSheet
+import com.fizzflow.music.ui.components.CustomSourceConfigSheet
+import com.fizzflow.music.ui.components.FizzBottomBarContainer
+import com.fizzflow.music.ui.components.FolderFilterSheet
+import com.fizzflow.music.ui.components.ListeningModeDrawerSheet
+import com.fizzflow.music.ui.components.LoginSheet
+import com.fizzflow.music.ui.components.LyricsSearchSheet
+import com.fizzflow.music.ui.components.PlaybackQueueSheet
+import com.fizzflow.music.ui.components.PlaylistNameDialog
+import com.fizzflow.music.ui.components.SleepTimerSheet
+import com.fizzflow.music.ui.components.SubsonicConfigSheet
+import com.fizzflow.music.ui.components.WebDavConfigSheet
+import com.fizzflow.music.ui.screens.DiscoverFeedScreen
+import com.fizzflow.music.ui.screens.LibraryScreen
+import com.fizzflow.music.ui.screens.ProfileScreen
+import com.fizzflow.music.ui.theme.FizzFlowTheme
+import com.fizzflow.music.ui.theme.FizzTextPrimary
+import com.fizzflow.music.ui.theme.rememberDynamicAmbientPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun FizzFlowRoot(
+    viewModel: FizzFlowViewModel
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val prefs = state.preferences
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+
+    val ambientPalette = rememberDynamicAmbientPalette(
+        artworkUri = state.playback.currentSong?.artworkUri,
+        dynamicEnabled = prefs.dynamicCoverGlow && prefs.themePreset != ThemePreset.OLED_PURE,
+        fallbackPreset = prefs.themePreset
+    )
+
+    val activeAccent = if (prefs.dynamicCoverGlow && prefs.themePreset != ThemePreset.OLED_PURE) {
+        ambientPalette.accent
+    } else {
+        Color(prefs.themePreset.primaryArgb)
+    }
+
+    val safeDuration = state.playback.durationMs.coerceAtLeast(1L)
+    val progressFraction = (state.playback.positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var songToAddToPlaylist by remember { mutableStateOf<Song?>(null) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var pendingInitialSongForNewPlaylist by remember { mutableStateOf<String?>(null) }
+    var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showFolderFilterSheet by remember { mutableStateOf(false) }
+    var showWebDavSheet by remember { mutableStateOf(false) }
+    var showSubsonicSheet by remember { mutableStateOf(false) }
+    var showCustomSourceSheet by remember { mutableStateOf(false) }
+    var showAvatarPickerSheet by remember { mutableStateOf(false) }
+    var showAudioEffectSheet by remember { mutableStateOf(false) }
+    var showLyricsSearchSheet by remember { mutableStateOf(false) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            viewModel.setCustomAvatarFromUri(pickedUri)
+        }
+    }
+
+    val openModeDrawer: () -> Unit = {
+        coroutineScope.launch { drawerState.open() }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val audioPerm = LocalMediaStoreSource.requiredAudioPermission()
+        viewModel.onPermissionResult(grants[audioPerm] == true)
+    }
+
+    val requestAudioPermissions: () -> Unit = {
+        val perms = buildList {
+            add(LocalMediaStoreSource.requiredAudioPermission())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+        permissionLauncher.launch(perms)
+    }
+
+    LaunchedEffect(state.statusMessage) {
+        if (state.statusMessage != null) {
+            delay(3400L)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    FizzFlowTheme(
+        preset = prefs.themePreset,
+        accentOverride = activeAccent
+    ) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = state.selectedTab == RootTab.DISCOVER,
+            drawerContent = {
+                ListeningModeDrawerSheet(
+                    activeScene = state.activeScene,
+                    greeting = prefs.buildGreeting(),
+                    isLoggedIn = prefs.account.isLoggedIn,
+                    avatarPreset = prefs.avatarPreset,
+                    customAvatarPath = prefs.customAvatarPath,
+                    palette = ambientPalette,
+                    backgroundStyle = prefs.backgroundStyle,
+                    accentColor = activeAccent,
+                    onSelectScene = { scene ->
+                        coroutineScope.launch { drawerState.close() }
+                        viewModel.selectScene(scene)
+                    },
+                    onOpenAvatarOrProfile = {
+                        coroutineScope.launch { drawerState.close() }
+                        showAvatarPickerSheet = true
+                    },
+                    onOpenLogin = {
+                        coroutineScope.launch { drawerState.close() }
+                        viewModel.openLoginSheet()
+                    }
+                )
+            }
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AmbientFlowBackground(
+                    palette = ambientPalette,
+                    backgroundStyle = prefs.backgroundStyle,
+                    isPlaying = state.playback.isPlaying,
+                    isPureOled = prefs.themePreset == ThemePreset.OLED_PURE
+                )
+
+                when (state.selectedTab) {
+                    RootTab.DISCOVER -> DiscoverFeedScreen(
+                        state = state,
+                        accentColor = activeAccent,
+                        onOpenModeDrawer = openModeDrawer,
+                        onRefreshBatch = { viewModel.refreshPopularBatch(isInitialBoot = false) },
+                        onSelectTrackAt = { viewModel.selectTrackAt(it, autoPlay = true) },
+                        onNext = viewModel::nextTrack,
+                        onSeekTo = viewModel::seekTo,
+                        onCycleRepeatMode = viewModel::cycleRepeatMode,
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onDoubleTapLike = viewModel::doubleTapLike,
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenAddToPlaylist = { songToAddToPlaylist = it },
+                        onOpenSleepTimer = { showSleepTimerSheet = true },
+                        onOpenAudioEffect = { showAudioEffectSheet = true },
+                        onOpenLyricsSearch = { showLyricsSearchSheet = true },
+                        onOpenLogin = { viewModel.openLoginSheet() },
+                        onGoToLibrary = { viewModel.selectTab(RootTab.LIBRARY) }
+                    )
+
+                    RootTab.LIBRARY -> LibraryScreen(
+                        state = state,
+                        accentColor = activeAccent,
+                        onRequestAudioPermission = requestAudioPermissions,
+                        onRefreshLibrary = {
+                            if (state.hasAudioPermission) {
+                                viewModel.refreshLibrary(silent = false)
+                            } else {
+                                requestAudioPermissions()
+                            }
+                        },
+                        onSyncCloudSources = { viewModel.syncCloudSources(silent = false) },
+                        onOpenWebDavConfig = { showWebDavSheet = true },
+                        onOpenSubsonicConfig = { showSubsonicSheet = true },
+                        onOpenCustomSourceConfig = { showCustomSourceSheet = true },
+                        onRefreshPopBatch = { viewModel.refreshPopularBatch(isInitialBoot = false) },
+                        onSearchOnlinePop = { kw, cat -> viewModel.searchOnlinePop(kw, cat) },
+                        onOpenFolderFilter = { showFolderFilterSheet = true },
+                        onPlayFromList = { list, song, channel ->
+                            viewModel.playSongFromList(list, song, channel)
+                        },
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onOpenAddToPlaylist = { songToAddToPlaylist = it },
+                        onOpenCreatePlaylist = {
+                            pendingInitialSongForNewPlaylist = null
+                            showCreatePlaylistDialog = true
+                        },
+                        onRenamePlaylist = { playlistToRename = it },
+                        onDeletePlaylist = viewModel::deletePlaylist,
+                        onRemoveFromPlaylist = viewModel::removeSongFromPlaylist
+                    )
+
+                    RootTab.PROFILE -> ProfileScreen(
+                        state = state,
+                        accentColor = activeAccent,
+                        onOpenLogin = { viewModel.openLoginSheet() },
+                        onLogout = viewModel::logout,
+                        onOpenAvatarPicker = { showAvatarPickerSheet = true },
+                        onOpenAudioEffect = { showAudioEffectSheet = true },
+                        onUpdateProfile = viewModel::updateProfile,
+                        onSelectBackgroundStyle = viewModel::setBackgroundStyle,
+                        onSelectThemePreset = viewModel::setThemePreset,
+                        onToggleDynamicGlow = viewModel::setDynamicCoverGlow,
+                        onToggleAutoResume = viewModel::setAutoResume,
+                        onToggleShowDemoTracks = viewModel::setShowDemoTracks,
+                        onSelectMinDuration = viewModel::setMinDurationSec,
+                        onOpenSleepTimer = { showSleepTimerSheet = true },
+                        onRefreshLibrary = {
+                            if (state.hasAudioPermission) {
+                                viewModel.refreshLibrary(silent = false)
+                            } else {
+                                requestAudioPermissions()
+                            }
+                        },
+                        onOpenFolderFilter = { showFolderFilterSheet = true },
+                        onOpenCustomSourceConfig = { showCustomSourceSheet = true },
+                        onOpenWebDavConfig = { showWebDavSheet = true },
+                        onOpenSubsonicConfig = { showSubsonicSheet = true }
+                    )
+                }
+
+                // 汽水融合式 5 格居中大圆环播控底栏
+                FizzBottomBarContainer(
+                    selectedTab = state.selectedTab,
+                    onSelectTab = viewModel::selectTab,
+                    onOpenModeDrawer = openModeDrawer,
+                    accentColor = activeAccent,
+                    isPlaying = state.playback.isPlaying,
+                    isBuffering = state.playback.isBuffering,
+                    progressFraction = progressFraction,
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+
+                // 顶部极简毛玻璃问候与状态轻提示胶囊
+                AnimatedVisibility(
+                    visible = state.statusMessage != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                ) {
+                    state.statusMessage?.let { msg ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xEA0B121B))
+                                .border(1.dp, activeAccent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = msg,
+                                color = FizzTextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        state.loginPromptReason?.let { reason ->
+            LoginSheet(
+                reasonSubtitle = reason,
+                accentColor = activeAccent,
+                onLoginSuccess = { provider, name, identifier ->
+                    viewModel.completeLogin(provider, name, identifier)
+                },
+                onDismiss = viewModel::dismissLoginSheet
+            )
+        }
+
+        if (showQueueSheet) {
+            PlaybackQueueSheet(
+                queue = state.playback.queue,
+                currentIndex = state.playback.currentIndex,
+                accentColor = activeAccent,
+                onSelectIndex = { idx -> viewModel.selectTrackAt(idx, autoPlay = true) },
+                onDismiss = { showQueueSheet = false }
+            )
+        }
+
+        songToAddToPlaylist?.let { targetSong ->
+            AddToPlaylistSheet(
+                song = targetSong,
+                playlists = state.playlists,
+                accentColor = activeAccent,
+                onSelectPlaylist = { pl ->
+                    viewModel.addSongToPlaylist(pl.id, pl.name, targetSong.id)
+                },
+                onCreateNewPlaylist = {
+                    pendingInitialSongForNewPlaylist = targetSong.id
+                    showCreatePlaylistDialog = true
+                },
+                onDismiss = { songToAddToPlaylist = null }
+            )
+        }
+
+        if (showCreatePlaylistDialog) {
+            PlaylistNameDialog(
+                title = "新建专属歌单",
+                confirmLabel = "创建",
+                onConfirm = { name ->
+                    viewModel.createPlaylist(name, pendingInitialSongForNewPlaylist)
+                    pendingInitialSongForNewPlaylist = null
+                },
+                onDismiss = {
+                    showCreatePlaylistDialog = false
+                    pendingInitialSongForNewPlaylist = null
+                }
+            )
+        }
+
+        playlistToRename?.let { targetPl ->
+            PlaylistNameDialog(
+                title = "重命名歌单",
+                initialValue = targetPl.name,
+                confirmLabel = "保存",
+                onConfirm = { newName -> viewModel.renamePlaylist(targetPl.id, newName) },
+                onDismiss = { playlistToRename = null }
+            )
+        }
+
+        if (showSleepTimerSheet) {
+            SleepTimerSheet(
+                remainingSec = state.sleepTimerRemainingSec,
+                accentColor = activeAccent,
+                onSelectMinutes = viewModel::setSleepTimerMinutes,
+                onDismiss = { showSleepTimerSheet = false }
+            )
+        }
+
+        if (showFolderFilterSheet) {
+            FolderFilterSheet(
+                folderCounts = state.localFolderCounts,
+                excludedFolders = prefs.excludedFolders,
+                accentColor = activeAccent,
+                onToggleFolder = viewModel::toggleFolderExcluded,
+                onDismiss = { showFolderFilterSheet = false }
+            )
+        }
+
+        if (showWebDavSheet) {
+            WebDavConfigSheet(
+                initial = prefs.webDavConfig,
+                isBusy = state.isSyncingCloud,
+                accentColor = activeAccent,
+                onSaveAndTest = { cfg, cb -> viewModel.saveAndTestWebDav(cfg, cb) },
+                onDismiss = { showWebDavSheet = false }
+            )
+        }
+
+        if (showSubsonicSheet) {
+            SubsonicConfigSheet(
+                initial = prefs.subsonicConfig,
+                isBusy = state.isSyncingCloud,
+                accentColor = activeAccent,
+                onSaveAndTest = { cfg, cb -> viewModel.saveAndTestSubsonic(cfg, cb) },
+                onDismiss = { showSubsonicSheet = false }
+            )
+        }
+
+        if (showCustomSourceSheet) {
+            CustomSourceConfigSheet(
+                initial = prefs.customSourceConfig,
+                isBusy = state.isSyncingCloud,
+                accentColor = activeAccent,
+                onSaveAndTest = { cfg, cb -> viewModel.saveAndTestCustomSource(cfg, cb) },
+                onDismiss = { showCustomSourceSheet = false }
+            )
+        }
+
+        if (showAvatarPickerSheet) {
+            AvatarPickerSheet(
+                currentPreset = prefs.avatarPreset,
+                customAvatarPath = prefs.customAvatarPath,
+                accentColor = activeAccent,
+                onPickFromGallery = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onSelectPreset = viewModel::setAvatarPreset,
+                onDismiss = { showAvatarPickerSheet = false }
+            )
+        }
+
+        if (showAudioEffectSheet) {
+            AudioEffectSheet(
+                selectedPreset = prefs.audioEffectPreset,
+                accentColor = activeAccent,
+                onSelectPreset = viewModel::setAudioEffectPreset,
+                onDismiss = { showAudioEffectSheet = false }
+            )
+        }
+
+        if (showLyricsSearchSheet) {
+            LyricsSearchSheet(
+                initialQuery = viewModel.defaultLyricsSearchQuery(),
+                results = state.lyricsSearchResults,
+                isSearching = state.isSearchingLyrics,
+                accentColor = activeAccent,
+                onSearch = viewModel::searchOnlineLyrics,
+                onSelectCandidate = viewModel::bindLyricsToCurrentSong,
+                onDismiss = { showLyricsSearchSheet = false }
+            )
+        }
+    }
+}
