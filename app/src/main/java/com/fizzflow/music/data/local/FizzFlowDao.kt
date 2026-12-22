@@ -84,6 +84,16 @@ data class ArtistAffinityEntity(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
+/**
+ * 单曲独立歌词时间轴校准偏移表（单位毫秒：正数表示歌词提前，负数表示歌词延后）。
+ */
+@Entity(tableName = "lyric_offsets")
+data class LyricOffsetEntity(
+    @PrimaryKey val songId: String,
+    val offsetMs: Long = 0L,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface FizzFlowDao {
 
@@ -152,4 +162,10 @@ interface FizzFlowDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertArtistAffinity(entity: ArtistAffinityEntity)
+
+    @Query("SELECT offsetMs FROM lyric_offsets WHERE songId = :songId LIMIT 1")
+    suspend fun getLyricOffsetMs(songId: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLyricOffset(entity: LyricOffsetEntity)
 }

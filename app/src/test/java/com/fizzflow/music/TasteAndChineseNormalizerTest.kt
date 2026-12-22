@@ -9,7 +9,11 @@ import com.fizzflow.music.data.recommendation.TasteSignalType
 import com.fizzflow.music.data.source.ClipboardSourceParser
 import com.fizzflow.music.data.source.CustomMusicSource
 import com.fizzflow.music.data.source.ImportedSourceResult
+import com.fizzflow.music.model.LrcParser
+import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Song
+import com.fizzflow.music.player.MediaCacheManager
+import com.fizzflow.music.player.PlaybackSessionBridge
 import com.fizzflow.music.util.ChineseTextNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,5 +159,46 @@ class TasteAndChineseNormalizerTest {
         assertEquals(1, nestedSongs.size)
         assertEquals("起风了", nestedSongs[0].title)
         assertEquals(325_000L, nestedSongs[0].durationMs)
+    }
+
+    @Test
+    fun formatsBluetoothLyricsLockScreenFavoritesSpeedVibesAndLyricOffsets() {
+        // 1. 蓝牙车载 / 手表实时歌词标题格式封装
+        val (btTitleOn, btArtistOn) = PlaybackSessionBridge.formatMetadataForDisplay(
+            songTitle = "晴天",
+            songArtist = "周杰伦",
+            activeLyricLine = "故事的小黄花 从出生那年就飘着",
+            bluetoothLyricsEnabled = true
+        )
+        assertEquals("故事的小黄花 从出生那年就飘着", btTitleOn)
+        assertEquals("晴天 - 周杰伦", btArtistOn)
+
+        val (btTitleOff, btArtistOff) = PlaybackSessionBridge.formatMetadataForDisplay(
+            songTitle = "晴天",
+            songArtist = "周杰伦",
+            activeLyricLine = "故事的小黄花",
+            bluetoothLyricsEnabled = false
+        )
+        assertEquals("晴天", btTitleOff)
+        assertEquals("周杰伦", btArtistOff)
+
+        // 2. 锁屏红心收藏回调桥接
+        var toggledId: String? = null
+        PlaybackSessionBridge.onToggleFavoriteFromLockScreen = { toggledId = it }
+        PlaybackSessionBridge.requestToggleFavorite("song_99")
+        assertEquals("song_99", toggledId)
+        PlaybackSessionBridge.onToggleFavoriteFromLockScreen = null
+
+        // 3. 倍速降调预设与缓存空间格式化
+        val slowed = PlaybackVibePreset.fromId("slowed_mood")
+        assertEquals(PlaybackVibePreset.SLOWED_MOOD, slowed)
+        assertTrue(slowed.speed < 1.0f && slowed.pitch < 1.0f)
+        assertEquals("12.5 MB", MediaCacheManager.formatCacheSizeMb((12.5 * 1024 * 1024).toLong()))
+
+        // 4. 歌词 ±0.5s 时间轴校准
+        val lines = LrcParser.parse("[00:10.00]第一句\n[00:15.00]第二句")
+        assertEquals(0, LrcParser.findActiveIndex(lines, 14_600L))
+        // 提前 +500ms 后，14.6s 即可提前精准命中 15.0s 的第二句
+        assertEquals(1, LrcParser.findActiveIndex(lines, 14_600L + 500L))
     }
 }

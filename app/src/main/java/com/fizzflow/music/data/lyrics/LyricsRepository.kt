@@ -1,6 +1,7 @@
 package com.fizzflow.music.data.lyrics
 
 import com.fizzflow.music.data.local.FizzFlowDao
+import com.fizzflow.music.data.local.LyricOffsetEntity
 import com.fizzflow.music.data.local.LyricsCacheEntity
 import com.fizzflow.music.model.LrcParser
 import com.fizzflow.music.model.LyricLine
@@ -136,6 +137,16 @@ class LyricsRepository(private val dao: FizzFlowDao) {
             memoryCache[songId] = result
             result
         }
+
+    suspend fun getSongLyricOffsetMs(songId: String): Long = withContext(Dispatchers.IO) {
+        dao.getLyricOffsetMs(songId) ?: 0L
+    }
+
+    suspend fun saveSongLyricOffsetMs(songId: String, offsetMs: Long): Long = withContext(Dispatchers.IO) {
+        val clamped = offsetMs.coerceIn(-30_000L, 30_000L)
+        dao.upsertLyricOffset(LyricOffsetEntity(songId = songId, offsetMs = clamped))
+        clamped
+    }
 
     private fun fetchBestLrclibMatch(song: Song): OnlineLyricCandidate? {
         val cleanedTitle = cleanTrackTitle(song.title)

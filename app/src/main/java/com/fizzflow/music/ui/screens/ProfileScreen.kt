@@ -89,6 +89,10 @@ fun ProfileScreen(
     onToggleSimplifyChinese: (Boolean) -> Unit,
     onToggleSmartTasteRecommend: (Boolean) -> Unit,
     onToggleOnlyFullTracks: (Boolean) -> Unit,
+    onToggleSmoothAudioFade: (Boolean) -> Unit,
+    onToggleVolumeNormalization: (Boolean) -> Unit,
+    onToggleBluetoothLyrics: (Boolean) -> Unit,
+    onClearAudioCache: () -> Unit,
     onOpenDislikedSongs: () -> Unit,
     onOpenFullListenHub: () -> Unit,
     onToggleAutoResume: (Boolean) -> Unit,
@@ -650,9 +654,9 @@ fun ProfileScreen(
             }
         }
 
-        // 4. 通勤习惯与护航设置
+        // 4. 通勤习惯与播放内核护航设置
         item {
-            SectionCard(title = "通勤音效与护航", icon = Icons.Rounded.Timer, accentColor = accentColor) {
+            SectionCard(title = "播放内核、缓存与蓝牙护航", icon = Icons.Rounded.Timer, accentColor = accentColor) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -662,15 +666,63 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("通勤听感音效（实时 EQ）", color = FizzTextPrimary, fontWeight = FontWeight.Medium)
+                        Text("通勤声场 · 倍速降调与实时 EQ", color = FizzTextPrimary, fontWeight = FontWeight.Medium)
                         Text(
-                            text = "${prefs.audioEffectPreset.displayName} · ${prefs.audioEffectPreset.subtitle}",
+                            text = "${prefs.playbackVibePreset.displayName} · ${prefs.audioEffectPreset.displayName}",
                             color = accentColor,
                             fontSize = 12.sp
                         )
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = FizzTextMuted)
                 }
+
+                HorizontalDivider(color = FizzGlassBorder, modifier = Modifier.padding(vertical = 6.dp))
+
+                // 500MB 自动滚动磁盘缓存状态与一键清理
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("边听边存离线缓存池（上限 500 MB）", color = FizzTextPrimary, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "已缓存音频 ${state.cachedAudioSizeLabel} · 听过的歌进地铁免流量秒播",
+                            color = FizzTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    TextButton(onClick = onClearAudioCache) {
+                        Text("清理", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                HorizontalDivider(color = FizzGlassBorder, modifier = Modifier.padding(vertical = 6.dp))
+
+                SwitchRow(
+                    title = "护耳柔和淡入淡出",
+                    subtitle = "播放、暂停与切歌时 330ms 音量平滑渐变",
+                    checked = prefs.smoothAudioFade,
+                    accentColor = accentColor,
+                    onCheckedChange = onToggleSmoothAudioFade
+                )
+
+                SwitchRow(
+                    title = "跨音源防爆音响度均衡",
+                    subtitle = "硬件压限峰值并温和补偿弱音源，抹平音量差",
+                    checked = prefs.volumeNormalization,
+                    accentColor = accentColor,
+                    onCheckedChange = onToggleVolumeNormalization
+                )
+
+                SwitchRow(
+                    title = "蓝牙车载 / 手表实时歌词投送",
+                    subtitle = "通过蓝牙 AVRCP 将当前演唱歌词同步到汽车中控屏与智能手表（锁屏同步支持一键点红心收藏）",
+                    checked = prefs.bluetoothLyricsEnabled,
+                    accentColor = accentColor,
+                    onCheckedChange = onToggleBluetoothLyrics
+                )
 
                 HorizontalDivider(color = FizzGlassBorder, modifier = Modifier.padding(vertical = 6.dp))
 

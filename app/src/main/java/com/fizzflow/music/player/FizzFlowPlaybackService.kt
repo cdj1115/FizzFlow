@@ -2,18 +2,26 @@ package com.fizzflow.music.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.fizzflow.music.MainActivity
+import com.fizzflow.music.R
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,14 +31,17 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
- * 原生后台音乐播放服务（Media3 MediaSessionService）。
- * 集成原生 Equalizer / BassBoost 通勤音效引擎，实时响应听感切换。
+ * 原生后台音乐播放服务（Media3 MediaSessionService）：
+ * - 接入 500MB 自动滚动磁盘缓存池（边听边存，重播与地铁弱网秒开免流量）；
+ * - 集成原生 Equalizer / BassBoost + DynamicsProcessing 护耳防爆音响度均衡；
+ * - 支持系统锁屏与通知栏一键点「❤️ 红心收藏」。
  */
 class FizzFlowPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioEffectEngine = AudioEffectEngine()
+    private val toggleFavCommand = SessionCommand(PlaybackSessionBridge.ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -48,7 +59,7 @@ class FizzFlowPlaybackService : MediaSessionService() {
             .addInterceptor { chain ->
                 val orig = chain.request()
                 val builder = orig.newBuilder()
-                    .header("User-Agent", "FizzFlowMusic/0.6")
+                    .header("User-Agent", "YunXiMusic/1.4")
                 val auth = StreamAuthRegistry.resolveAuthHeader(orig.url.host, orig.url.port)
                 if (auth != null && orig.header("Authorization") == null) {
                     builder.header("Authorization", auth)
@@ -58,7 +69,8 @@ class FizzFlowPlaybackService : MediaSessionService() {
             .build()
 
         val httpFactory = OkHttpDataSource.Factory(streamHttpClient)
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val cachedHttpFactory = MediaCacheManager.buildCacheDataSourceFactory(this, httpFactory)
+        val dataSourceFactory = DefaultDataSource.Factory(this, cachedHttpFactory)
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
@@ -66,24 +78,28 @@ class FizzFlowPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        // 绑定真实音效引擎到 ExoPlayer 独立音频会话
+        // 绑定真实音效与响度均衡引擎到 ExoPlayer 独立音频会话，并监听切歌刷新锁屏红心按钮
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                audioEffectEngine.attachAndApply(audioSessionId, AudioEffectBus.preset.value)
+                audioEffectEngine.attachAndApply(audioSessionId, AudioEffectBus.config.value)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying && player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    audioEffectEngine.attachAndApply(player.audioSessionId, AudioEffectBus.preset.value)
+                    audioEffectEngine.attachAndApply(player.audioSessionId, AudioEffectBus.config.value)
                 }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                refreshLockScreenFavoriteButton(mediaItem?.mediaId)
             }
         })
 
         serviceScope.launch {
-            AudioEffectBus.preset.collect { preset ->
+            AudioEffectBus.config.collect { cfg ->
                 val sid = player.audioSessionId
                 if (sid != C.AUDIO_SESSION_ID_UNSET && sid > 0) {
-                    audioEffectEngine.attachAndApply(sid, preset)
+                    audioEffectEngine.attachAndApply(sid, cfg)
                 }
             }
         }
@@ -98,9 +114,57 @@ class FizzFlowPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): MediaSession.ConnectionResult {
+                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
+                    .add(toggleFavCommand)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle
+            ): ListenableFuture<SessionResult> {
+                if (customCommand.customAction == PlaybackSessionBridge.ACTION_TOGGLE_FAVORITE) {
+                    val currentId = session.player.currentMediaItem?.mediaId
+                    PlaybackSessionBridge.requestToggleFavorite(currentId)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
+        }
+
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionPendingIntent)
+            .setCallback(sessionCallback)
             .build()
+
+        serviceScope.launch {
+            PlaybackSessionBridge.favoriteIds.collect {
+                refreshLockScreenFavoriteButton(player.currentMediaItem?.mediaId)
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun refreshLockScreenFavoriteButton(currentMediaId: String?) {
+        val session = mediaSession ?: return
+        val isFav = currentMediaId != null && PlaybackSessionBridge.favoriteIds.value.contains(currentMediaId)
+        val heartButton = CommandButton.Builder()
+            .setDisplayName(if (isFav) "取消收藏" else "收藏到我喜欢的")
+            .setIconResId(if (isFav) R.drawable.ic_notif_heart_filled else R.drawable.ic_notif_heart_border)
+            .setSessionCommand(toggleFavCommand)
+            .build()
+        session.setCustomLayout(listOf(heartButton))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

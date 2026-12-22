@@ -81,9 +81,11 @@ fun LyricsView(
     lyricsSourceLabel: String?,
     isLoadingLyrics: Boolean,
     positionMs: Long,
+    lyricOffsetMs: Long = 0L,
     simplifyChinese: Boolean,
     accentColor: Color,
     onSeekTo: (Long) -> Unit,
+    onAdjustLyricOffset: (Long) -> Unit = {},
     onToggleSimplifyChinese: () -> Unit,
     onOpenLyricsSearch: () -> Unit,
     onExitLyrics: () -> Unit,
@@ -151,8 +153,10 @@ fun LyricsView(
             }
 
             else -> {
-                val activeIndex = remember(lyrics, positionMs) {
-                    LrcParser.findActiveIndex(lyrics, positionMs)
+                val effectivePosMs = (positionMs + lyricOffsetMs).coerceAtLeast(0L)
+                val hasTimedLyrics = remember(lyrics) { lyrics.any { it.isTimed } }
+                val activeIndex = remember(lyrics, effectivePosMs) {
+                    LrcParser.findActiveIndex(lyrics, effectivePosMs)
                 }
                 val listState = rememberLazyListState()
 
@@ -229,7 +233,7 @@ fun LyricsView(
                                     }
                                     .clickable {
                                         if (line.isTimed) {
-                                            onSeekTo(line.timeMs)
+                                            onSeekTo((line.timeMs - lyricOffsetMs).coerceAtLeast(0L))
                                         } else {
                                             onExitLyrics()
                                         }
@@ -241,7 +245,7 @@ fun LyricsView(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // 底部独立操作胶囊：歌词来源 + 实时「简体/原繁」切换 + 「换歌词」
+                    // 底部独立操作胶囊：歌词来源 + ±0.5s 时间轴微调 + 实时「简体/原繁」切换 + 「换歌词」
                     Row(
                         modifier = Modifier
                             .padding(bottom = 8.dp)
@@ -251,16 +255,53 @@ fun LyricsView(
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = lyricsSourceLabel ?: "歌词",
-                            color = FizzTextMuted,
-                            fontSize = 11.sp
-                        )
-                        Text(
-                            text = "  ·  ",
-                            color = FizzTextMuted.copy(alpha = 0.6f),
-                            fontSize = 11.sp
-                        )
+                        if (hasTimedLyrics) {
+                            Text(
+                                text = "-0.5s",
+                                color = FizzTextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { onAdjustLyricOffset(-500L) }
+                            )
+                            if (lyricOffsetMs != 0L) {
+                                Text(
+                                    text = " ${if (lyricOffsetMs > 0) "+" else ""}${"%.1f".format(lyricOffsetMs / 1000.0)}s ",
+                                    color = accentColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { onAdjustLyricOffset(0L) }
+                                )
+                            } else {
+                                Text(
+                                    text = " · ",
+                                    color = FizzTextMuted.copy(alpha = 0.6f),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text(
+                                text = "+0.5s",
+                                color = FizzTextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { onAdjustLyricOffset(500L) }
+                            )
+                            Text(
+                                text = "  ·  ",
+                                color = FizzTextMuted.copy(alpha = 0.6f),
+                                fontSize = 11.sp
+                            )
+                        } else {
+                            Text(
+                                text = lyricsSourceLabel ?: "歌词",
+                                color = FizzTextMuted,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = "  ·  ",
+                                color = FizzTextMuted.copy(alpha = 0.6f),
+                                fontSize = 11.sp
+                            )
+                        }
                         Text(
                             text = if (simplifyChinese) "简体" else "原繁",
                             color = accentColor,

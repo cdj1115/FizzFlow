@@ -1,5 +1,8 @@
 package com.fizzflow.music.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,8 +34,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -66,6 +71,13 @@ fun CircularProgressVinylDisc(
 ) {
     var isScrubbing by remember(songKey) { mutableStateOf(false) }
     var liveOrbitDeg by remember(songKey) { mutableFloatStateOf(-90f) }
+
+    // 极简黑胶唱针臂旋转角：播放时(0°)轻搭在黑胶外环音轨，暂停时(-24°)优雅抬起移开
+    val tonearmAngleDeg by animateFloatAsState(
+        targetValue = if (isPlaying) 0f else -24f,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "vinylTonearmAngle"
+    )
 
     val latestOnPreview by rememberUpdatedState(onPreviewChange)
     val latestOnCommit by rememberUpdatedState(onSeekCommit)
@@ -222,6 +234,71 @@ fun CircularProgressVinylDisc(
                     center = thumbCenter
                 )
             }
+
+            // 4. 极简流光黑胶唱针臂（右上角金属阻尼转轴 + S 型纤细银臂 + 流光钻石唱针头）
+            val pivot = Offset(size.width * 0.89f, size.height * 0.09f)
+            withTransform({
+                rotate(degrees = tonearmAngleDeg, pivot = pivot)
+            }) {
+                val innerDiscRadius = (diameter - 20.dp.toPx()).coerceAtLeast(1f) / 2f
+                val stylusTip = Offset(
+                    x = center.x + innerDiscRadius * 0.66f,
+                    y = center.y - innerDiscRadius * 0.36f
+                )
+                val ctrl1 = Offset(pivot.x + 4.dp.toPx(), pivot.y + innerDiscRadius * 0.30f)
+                val ctrl2 = Offset(stylusTip.x + innerDiscRadius * 0.20f, stylusTip.y - 6.dp.toPx())
+
+                val armPath = Path().apply {
+                    moveTo(pivot.x, pivot.y)
+                    cubicTo(ctrl1.x, ctrl1.y, ctrl2.x, ctrl2.y, stylusTip.x, stylusTip.y)
+                }
+
+                // 唱臂柔和投影与珍珠金属主体
+                drawPath(
+                    path = armPath,
+                    color = Color.Black.copy(alpha = 0.42f),
+                    style = Stroke(width = 5.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawPath(
+                    path = armPath,
+                    color = Color.White.copy(alpha = 0.84f),
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // 唱针头流光触点
+                drawCircle(
+                    color = accentColor.copy(alpha = if (isPlaying) 0.46f else 0.18f),
+                    radius = 7.dp.toPx(),
+                    center = stylusTip
+                )
+                drawCircle(
+                    color = Color(0xFF121822),
+                    radius = 4.2.dp.toPx(),
+                    center = stylusTip
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = 2.3.dp.toPx(),
+                    center = stylusTip
+                )
+            }
+
+            // 唱针转轴底座（固定不随臂转动）
+            drawCircle(
+                color = accentColor.copy(alpha = 0.35f),
+                radius = 10.5.dp.toPx(),
+                center = pivot
+            )
+            drawCircle(
+                color = Color(0xFF111722),
+                radius = 8.2.dp.toPx(),
+                center = pivot
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.88f),
+                radius = 3.2.dp.toPx(),
+                center = pivot
+            )
         }
     }
 }

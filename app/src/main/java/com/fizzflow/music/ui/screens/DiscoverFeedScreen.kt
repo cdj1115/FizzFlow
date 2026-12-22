@@ -80,6 +80,7 @@ import com.fizzflow.music.model.AudioEffectPreset
 import com.fizzflow.music.model.FeedChannel
 import com.fizzflow.music.model.LrcParser
 import com.fizzflow.music.model.PlaybackRepeatMode
+import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.formatDuration
 import com.fizzflow.music.ui.FizzFlowUiState
@@ -118,6 +119,7 @@ fun DiscoverFeedScreen(
     onDoubleTapLike: (String) -> Unit,
     onDislikeSong: (Song) -> Unit,
     onToggleSimplifyChinese: () -> Unit,
+    onAdjustLyricOffset: (Long) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenAddToPlaylist: (Song) -> Unit,
     onOpenSleepTimer: () -> Unit,
@@ -193,9 +195,11 @@ fun DiscoverFeedScreen(
                     },
                     lyrics = if (isCurrentPage) state.currentLyrics else emptyList(),
                     lyricsSourceLabel = if (isCurrentPage) state.currentLyricsSource else null,
+                    lyricOffsetMs = if (isCurrentPage) state.currentLyricOffsetMs else 0L,
                     liveNowPlayingTitle = if (isCurrentPage) state.playback.liveNowPlayingTitle else null,
                     isLoadingLyrics = isCurrentPage && state.isLoadingLyrics,
                     audioEffectPreset = state.preferences.audioEffectPreset,
+                    playbackVibePreset = state.preferences.playbackVibePreset,
                     simplifyChinese = state.preferences.autoSimplifyChinese,
                     isFavorite = isFavorite,
                     showLyricsMode = showLyricsMode && !song.isLiveStream,
@@ -207,6 +211,7 @@ fun DiscoverFeedScreen(
                         }
                     },
                     onToggleSimplifyChinese = onToggleSimplifyChinese,
+                    onAdjustLyricOffset = onAdjustLyricOffset,
                     onOpenFullListenHub = onOpenFullListenHub,
                     onToggleRadioMode = onToggleRadioMode,
                     onDoubleTapAt = { tapOffset ->
@@ -437,9 +442,11 @@ private fun DiscoverSongPage(
     durationMs: Long,
     lyrics: List<com.fizzflow.music.model.LyricLine>,
     lyricsSourceLabel: String?,
+    lyricOffsetMs: Long,
     liveNowPlayingTitle: String?,
     isLoadingLyrics: Boolean,
     audioEffectPreset: AudioEffectPreset,
+    playbackVibePreset: PlaybackVibePreset,
     simplifyChinese: Boolean,
     isFavorite: Boolean,
     showLyricsMode: Boolean,
@@ -447,6 +454,7 @@ private fun DiscoverSongPage(
     accentColor: Color,
     onToggleLyricsMode: () -> Unit,
     onToggleSimplifyChinese: () -> Unit,
+    onAdjustLyricOffset: (Long) -> Unit,
     onOpenFullListenHub: () -> Unit,
     onToggleRadioMode: () -> Unit,
     onDoubleTapAt: (androidx.compose.ui.geometry.Offset) -> Unit,
@@ -511,9 +519,11 @@ private fun DiscoverSongPage(
                         lyricsSourceLabel = lyricsSourceLabel,
                         isLoadingLyrics = isLoadingLyrics,
                         positionMs = displayPositionMs,
+                        lyricOffsetMs = lyricOffsetMs,
                         simplifyChinese = simplifyChinese,
                         accentColor = accentColor,
                         onSeekTo = onSeekTo,
+                        onAdjustLyricOffset = onAdjustLyricOffset,
                         onToggleSimplifyChinese = onToggleSimplifyChinese,
                         onOpenLyricsSearch = onOpenLyricsSearch,
                         onExitLyrics = onToggleLyricsMode
@@ -623,9 +633,16 @@ private fun DiscoverSongPage(
                     )
                 }
                 Spacer(modifier = Modifier.width(5.dp))
+                val soundLabel = if (!song.isLiveStream && playbackVibePreset != PlaybackVibePreset.ORIGINAL) {
+                    "${audioEffectPreset.shortBadge}·${playbackVibePreset.shortBadge}"
+                } else {
+                    audioEffectPreset.shortBadge
+                }
+                val soundActive = audioEffectPreset != AudioEffectPreset.PURE ||
+                    (!song.isLiveStream && playbackVibePreset != PlaybackVibePreset.ORIGINAL)
                 MicroTag(
-                    text = audioEffectPreset.shortBadge,
-                    tinted = if (audioEffectPreset != AudioEffectPreset.PURE) accentColor else null,
+                    text = soundLabel,
+                    tinted = if (soundActive) accentColor else null,
                     onClick = onOpenAudioEffect
                 )
             }

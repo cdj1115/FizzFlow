@@ -217,6 +217,7 @@ fun FizzFlowRoot(
                         onDoubleTapLike = viewModel::doubleTapLike,
                         onDislikeSong = viewModel::dislikeSong,
                         onToggleSimplifyChinese = viewModel::toggleSimplifyChinese,
+                        onAdjustLyricOffset = viewModel::adjustCurrentLyricOffset,
                         onOpenQueue = { showQueueSheet = true },
                         onOpenAddToPlaylist = { songToAddToPlaylist = it },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
@@ -272,6 +273,10 @@ fun FizzFlowRoot(
                         onToggleSimplifyChinese = viewModel::setAutoSimplifyChinese,
                         onToggleSmartTasteRecommend = viewModel::setSmartTasteRecommend,
                         onToggleOnlyFullTracks = viewModel::setOnlyFullTracks,
+                        onToggleSmoothAudioFade = viewModel::setSmoothAudioFade,
+                        onToggleVolumeNormalization = viewModel::setVolumeNormalization,
+                        onToggleBluetoothLyrics = viewModel::setBluetoothLyricsEnabled,
+                        onClearAudioCache = viewModel::clearAudioCache,
                         onOpenDislikedSongs = { showDislikedSongsSheet = true },
                         onOpenFullListenHub = { showFullListenHubSheet = true },
                         onToggleAutoResume = viewModel::setAutoResume,
@@ -492,8 +497,14 @@ fun FizzFlowRoot(
         if (showAudioEffectSheet) {
             AudioEffectSheet(
                 selectedPreset = prefs.audioEffectPreset,
+                selectedVibePreset = prefs.playbackVibePreset,
+                smoothAudioFade = prefs.smoothAudioFade,
+                volumeNormalization = prefs.volumeNormalization,
                 accentColor = activeAccent,
                 onSelectPreset = viewModel::setAudioEffectPreset,
+                onSelectVibePreset = viewModel::setPlaybackVibePreset,
+                onToggleSmoothFade = viewModel::setSmoothAudioFade,
+                onToggleVolumeNormalization = viewModel::setVolumeNormalization,
                 onDismiss = { showAudioEffectSheet = false }
             )
         }

@@ -6,10 +6,12 @@ import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.fizzflow.music.model.PlaybackRepeatMode
+import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +60,17 @@ class PlayerController(
 
     private var controller: MediaController? = null
     private var progressJob: Job? = null
+    private var fadeJob: Job? = null
+    private var retryJob: Job? = null
     private var lastPersistedMs: Long = 0L
+
+    private var smoothFadeEnabled: Boolean = true
+    private var activeVibePreset: PlaybackVibePreset = PlaybackVibePreset.ORIGINAL
+
+    private var errorTrackId: String? = null
+    private var currentTrackRetryCount: Int = 0
+    private var consecutiveDeadSkips: Int = 0
+    private var lastPushedMetadataKey: String? = null
 
     private var pendingQueue: Triple<List<Song>, Int, Pair<Long, Boolean>>? = null
 
@@ -81,8 +93,10 @@ class PlayerController(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            lastPushedMetadataKey = null
             _state.update { it.copy(liveNowPlayingTitle = null) }
             syncIndexAndDuration()
+            applyPlaybackParameters()
             _state.value.currentSong?.let { song ->
                 onSongChanged(song)
                 if (!song.isLiveStream) {
@@ -92,6 +106,10 @@ class PlayerController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                currentTrackRetryCount = 0
+                consecutiveDeadSkips = 0
+            }
             _state.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING) }
             syncIndexAndDuration()
         }
@@ -106,12 +124,47 @@ class PlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            val ctrl = controller
             val current = _state.value.currentSong
+            if (ctrl != null && current != null) {
+                if (errorTrackId != current.id) {
+                    errorTrackId = current.id
+                    currentTrackRetryCount = 0
+                }
+                // 1. 弱网抖动指数退避自动重连 2 次
+                if (currentTrackRetryCount < 2) {
+                    currentTrackRetryCount += 1
+                    val backoffMs = currentTrackRetryCount * 900L
+                    onPlaybackError("网络波动，正在自动重连 (${currentTrackRetryCount}/2)...")
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
+                        delay(backoffMs)
+                        val resumePos = if (current.isLiveStream) 0L else _state.value.positionMs.coerceAtLeast(0L)
+                        val safeIdx = ctrl.currentMediaItemIndex.coerceAtLeast(0)
+                        if (safeIdx < ctrl.mediaItemCount) {
+                            ctrl.seekTo(safeIdx, resumePos)
+                        }
+                        ctrl.prepare()
+                        playWithSmoothFade(ctrl)
+                    }
+                    return
+                }
+
+                // 2. 重连 2 次仍失败且队列有多首歌时，自动无缝跳至下一首（最多连续跳 3 首防完全断网死循环）
+                currentTrackRetryCount = 0
+                if (_state.value.queue.size > 1 && consecutiveDeadSkips < 3) {
+                    consecutiveDeadSkips += 1
+                    onPlaybackError("「${current.title}」音源暂不可用，已自动跳至下一首")
+                    next()
+                    return
+                }
+            }
+
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
             val msg = if (current?.isLiveStream == true) {
                 "「${current.title}」连接超时，上下滑可切换其他流行电台"
             } else {
-                "音频加载失败，请检查网络连接或源文件状态"
+                "音频连接失败，请检查网络或切换其他音源"
             }
             onPlaybackError(msg)
         }
@@ -129,6 +182,7 @@ class PlayerController(
                 controller = built
                 built.addListener(playerListener)
                 applyRepeatModeToPlayer(_state.value.repeatMode)
+                applyPlaybackParameters()
                 _state.update { it.copy(isConnected = true) }
 
                 pendingQueue?.let { (songs, startIndex, posAndAutoPlay) ->
@@ -186,10 +240,17 @@ class PlayerController(
             return
         }
 
+        lastPushedMetadataKey = null
+        retryJob?.cancel()
         val mediaItems = songs.map { it.toMediaItem() }
         ctrl.setMediaItems(mediaItems, safeIndex, safeStartPos)
+        applyPlaybackParametersForSong(targetSong)
         ctrl.prepare()
-        ctrl.playWhenReady = autoPlay
+        if (autoPlay) {
+            playWithSmoothFade(ctrl)
+        } else {
+            ctrl.playWhenReady = false
+        }
 
         _state.update {
             it.copy(
@@ -223,14 +284,17 @@ class PlayerController(
             }
             return
         }
+        lastPushedMetadataKey = null
+        retryJob?.cancel()
         if (ctrl.currentMediaItemIndex != index) {
             ctrl.seekTo(index, 0L)
         }
+        applyPlaybackParametersForSong(target)
         if (ctrl.playbackState == Player.STATE_IDLE) {
             ctrl.prepare()
         }
-        if (autoPlay && !ctrl.isPlaying) {
-            ctrl.play()
+        if (autoPlay) {
+            playWithSmoothFade(ctrl)
         }
         _state.update {
             it.copy(
@@ -251,17 +315,114 @@ class PlayerController(
             return
         }
         if (ctrl.isPlaying || ctrl.playWhenReady) {
-            ctrl.pause()
+            pauseWithSmoothFade(ctrl)
         } else {
             if (ctrl.playbackState == Player.STATE_IDLE || ctrl.playbackState == Player.STATE_ENDED) {
                 ctrl.prepare()
             }
-            ctrl.play()
+            playWithSmoothFade(ctrl)
         }
     }
 
     fun pause() {
-        controller?.pause()
+        val ctrl = controller ?: return
+        pauseWithSmoothFade(ctrl)
+    }
+
+    fun setSmoothFadeEnabled(enabled: Boolean) {
+        smoothFadeEnabled = enabled
+        if (!enabled) {
+            fadeJob?.cancel()
+            controller?.volume = 1.0f
+        }
+    }
+
+    fun setVibePreset(preset: PlaybackVibePreset) {
+        activeVibePreset = preset
+        applyPlaybackParameters()
+    }
+
+    /**
+     * 实时无损更新蓝牙车载 AVRCP / 手表 / 锁屏元数据标题（同 URI 原地替换元数据，不断流不重缓冲）。
+     */
+    fun updateDisplayMetadata(songId: String, displayTitle: String, displayArtist: String) {
+        val ctrl = controller ?: return
+        val cur = _state.value.currentSong ?: return
+        if (cur.id != songId || cur.isLiveStream) return
+        val idx = ctrl.currentMediaItemIndex
+        val item = ctrl.currentMediaItem ?: return
+        if (idx < 0 || idx >= ctrl.mediaItemCount || item.mediaId != songId) return
+
+        val key = "$songId|$displayTitle|$displayArtist"
+        if (lastPushedMetadataKey == key) return
+        lastPushedMetadataKey = key
+
+        val updatedMeta = item.mediaMetadata.buildUpon()
+            .setTitle(displayTitle)
+            .setArtist(displayArtist)
+            .build()
+        val updatedItem = item.buildUpon()
+            .setMediaMetadata(updatedMeta)
+            .build()
+        runCatching {
+            ctrl.replaceMediaItem(idx, updatedItem)
+        }
+    }
+
+    private fun applyPlaybackParameters() {
+        applyPlaybackParametersForSong(_state.value.currentSong)
+    }
+
+    private fun applyPlaybackParametersForSong(song: Song?) {
+        val ctrl = controller ?: return
+        val targetParams = if (song?.isLiveStream == true) {
+            PlaybackParameters(1.0f, 1.0f)
+        } else {
+            PlaybackParameters(activeVibePreset.speed, activeVibePreset.pitch)
+        }
+        if (ctrl.playbackParameters != targetParams) {
+            ctrl.playbackParameters = targetParams
+        }
+    }
+
+    private fun playWithSmoothFade(ctrl: MediaController) {
+        fadeJob?.cancel()
+        if (!smoothFadeEnabled) {
+            ctrl.volume = 1.0f
+            ctrl.play()
+            return
+        }
+        ctrl.volume = 0.14f
+        ctrl.play()
+        fadeJob = scope.launch {
+            val steps = 11
+            for (step in 1..steps) {
+                delay(30L)
+                ctrl.volume = (0.14f + (0.86f * step / steps)).coerceIn(0f, 1f)
+            }
+            ctrl.volume = 1.0f
+        }
+    }
+
+    private fun pauseWithSmoothFade(ctrl: MediaController) {
+        fadeJob?.cancel()
+        if (!smoothFadeEnabled || !ctrl.isPlaying) {
+            ctrl.pause()
+            ctrl.volume = 1.0f
+            return
+        }
+        _state.update { it.copy(isPlaying = false) }
+        val startVol = ctrl.volume.coerceIn(0.15f, 1.0f)
+        fadeJob = scope.launch {
+            val steps = 8
+            for (step in 1..steps) {
+                delay(28L)
+                val ratio = 1f - (step.toFloat() / steps.toFloat())
+                ctrl.volume = (startVol * ratio).coerceAtLeast(0.04f)
+            }
+            ctrl.pause()
+            ctrl.volume = 1.0f
+        }
     }
 
     /**
@@ -368,7 +529,7 @@ class PlayerController(
             ctrl.seekTo(0, 0L)
         }
         ctrl.prepare()
-        ctrl.play()
+        playWithSmoothFade(ctrl)
     }
 
     fun previous() {
@@ -385,7 +546,7 @@ class PlayerController(
             ctrl.seekTo((ctrl.mediaItemCount - 1).coerceAtLeast(0), 0L)
         }
         ctrl.prepare()
-        ctrl.play()
+        playWithSmoothFade(ctrl)
     }
 
     fun setRepeatMode(mode: PlaybackRepeatMode) {
@@ -467,6 +628,8 @@ class PlayerController(
     }
 
     fun release() {
+        fadeJob?.cancel()
+        retryJob?.cancel()
         stopProgressLoop()
         persistCurrentProgress()
         controller?.removeListener(playerListener)

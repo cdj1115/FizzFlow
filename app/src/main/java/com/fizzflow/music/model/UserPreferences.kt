@@ -116,6 +116,63 @@ enum class AudioEffectPreset(
     }
 }
 
+/**
+ * 抖音风倍速与升降调氛围预设（基于 ExoPlayer 原生 DSP PlaybackParameters 实时无损驱动）。
+ */
+enum class PlaybackVibePreset(
+    val id: String,
+    val displayName: String,
+    val shortBadge: String,
+    val subtitle: String,
+    val speed: Float,
+    val pitch: Float
+) {
+    ORIGINAL(
+        id = "original",
+        displayName = "1.0x 原速原调",
+        shortBadge = "1.0x",
+        subtitle = "忠实还原母带原始节奏与人声音高",
+        speed = 1.0f,
+        pitch = 1.0f
+    ),
+    SLOWED_MOOD(
+        id = "slowed_mood",
+        displayName = "0.85x 微醺降调",
+        shortBadge = "0.85x降调",
+        subtitle = "抖音热门 Slowed 氛围，人声更深情醇厚",
+        speed = 0.86f,
+        pitch = 0.88f
+    ),
+    GENTLE_SLOW(
+        id = "gentle_slow",
+        displayName = "0.92x 舒缓慢放",
+        shortBadge = "0.92x",
+        subtitle = "放缓节奏但保持歌手原调，晚间放松不累耳",
+        speed = 0.92f,
+        pitch = 1.0f
+    ),
+    BRISK_COMMUTE(
+        id = "brisk_commute",
+        displayName = "1.12x 元气通勤",
+        shortBadge = "1.12x",
+        subtitle = "早高峰轻快步频，提速不变调",
+        speed = 1.12f,
+        pitch = 1.0f
+    ),
+    NIGHTCORE_UP(
+        id = "nightcore_up",
+        displayName = "1.20x 律动升调",
+        shortBadge = "1.2x升调",
+        subtitle = "Nightcore 电音活力感，适合运动健身",
+        speed = 1.18f,
+        pitch = 1.12f
+    );
+
+    companion object {
+        fun fromId(id: String?): PlaybackVibePreset = entries.firstOrNull { it.id == id } ?: ORIGINAL
+    }
+}
+
 data class UserAccount(
     val isLoggedIn: Boolean = false,
     val provider: LoginProvider? = null,
@@ -184,6 +241,10 @@ data class UserPreferences(
     val themePreset: ThemePreset = ThemePreset.SODA_AURORA,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.AURORA_DARK,
     val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.PURE,
+    val playbackVibePreset: PlaybackVibePreset = PlaybackVibePreset.ORIGINAL,
+    val smoothAudioFade: Boolean = true,
+    val volumeNormalization: Boolean = true,
+    val bluetoothLyricsEnabled: Boolean = true,
     val dynamicCoverGlow: Boolean = true,
     val autoSimplifyChinese: Boolean = true,
     val smartTasteRecommend: Boolean = true,

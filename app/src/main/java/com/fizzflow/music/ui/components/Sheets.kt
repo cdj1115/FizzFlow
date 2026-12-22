@@ -71,6 +71,7 @@ import com.fizzflow.music.data.source.ClipboardSourceParser
 import com.fizzflow.music.data.source.ImportedSourceResult
 import com.fizzflow.music.model.AudioEffectPreset
 import com.fizzflow.music.model.CustomSourceConfig
+import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Playlist
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.SubsonicConfig
@@ -698,14 +699,20 @@ fun SubsonicConfigSheet(
 }
 
 /**
- * 通勤耳机实时听感预设抽屉（由 Android 原生 Equalizer / BassBoost 真实驱动）。
+ * 通勤耳机实时听感 EQ + 抖音风倍速升降调声场 + 护耳淡入淡出与响度均衡抽屉。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioEffectSheet(
     selectedPreset: AudioEffectPreset,
+    selectedVibePreset: PlaybackVibePreset,
+    smoothAudioFade: Boolean,
+    volumeNormalization: Boolean,
     accentColor: Color,
     onSelectPreset: (AudioEffectPreset) -> Unit,
+    onSelectVibePreset: (PlaybackVibePreset) -> Unit,
+    onToggleSmoothFade: (Boolean) -> Unit,
+    onToggleVolumeNormalization: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -716,6 +723,7 @@ fun AudioEffectSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 30.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -723,31 +731,66 @@ fun AudioEffectSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = accentColor)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("通勤听感音效（实时 EQ）", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
+                Text("通勤声场 · 倍速降调与实时 EQ", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
             }
             Text(
-                text = "戴上耳机实时切换生效，针对地铁底噪、华语人声和夜间聆听精细调音",
+                text = "点击任意档位实时试听，无需退出即可对比人声与鼓点质感",
                 color = FizzTextMuted,
                 fontSize = 12.sp
             )
+
+            // 1. 抖音风倍速与升降调氛围（0.85x 微醺降调 / 1.12x 通勤提速 / 1.2x 升调）
+            Text("节奏与升降调氛围", color = FizzTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                PlaybackVibePreset.entries.forEach { vibe ->
+                    val active = vibe == selectedVibePreset
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (active) accentColor.copy(alpha = 0.18f) else Color(0x12FFFFFF))
+                            .border(
+                                1.dp,
+                                if (active) accentColor.copy(alpha = 0.65f) else Color(0x18FFFFFF),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { onSelectVibePreset(vibe) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = vibe.displayName,
+                                color = if (active) accentColor else FizzTextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                            Text(text = vibe.subtitle, color = FizzTextMuted, fontSize = 11.sp)
+                        }
+                        if (active) {
+                            Icon(Icons.Rounded.Check, contentDescription = "已启用", tint = accentColor)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("耳机实时调音均衡器 (EQ)", color = FizzTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
 
             AudioEffectPreset.entries.forEach { preset ->
                 val active = preset == selectedPreset
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (active) accentColor.copy(alpha = 0.16f) else Color(0x14FFFFFF))
                         .border(
                             1.dp,
                             if (active) accentColor.copy(alpha = 0.6f) else Color(0x18FFFFFF),
-                            RoundedCornerShape(16.dp)
+                            RoundedCornerShape(14.dp)
                         )
-                        .clickable {
-                            onSelectPreset(preset)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .clickable { onSelectPreset(preset) }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -755,15 +798,46 @@ fun AudioEffectSheet(
                             text = preset.displayName,
                             color = if (active) accentColor else FizzTextPrimary,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp
+                            fontSize = 14.sp
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(text = preset.subtitle, color = FizzTextMuted, fontSize = 12.sp)
+                        Text(text = preset.subtitle, color = FizzTextMuted, fontSize = 11.sp)
                     }
                     if (active) {
                         Icon(Icons.Rounded.Check, contentDescription = "已启用", tint = accentColor)
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("护耳柔和淡入淡出", color = FizzTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("播放、暂停与切歌时 330ms 平滑过渡，告别突兀冲击", color = FizzTextMuted, fontSize = 11.sp)
+                }
+                Switch(
+                    checked = smoothAudioFade,
+                    onCheckedChange = onToggleSmoothFade,
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("跨音源防爆音响度均衡", color = FizzTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("自动压限刺耳峰值并补偿偏弱音源，抹平音量落差", color = FizzTextMuted, fontSize = 11.sp)
+                }
+                Switch(
+                    checked = volumeNormalization,
+                    onCheckedChange = onToggleVolumeNormalization,
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                )
             }
         }
     }

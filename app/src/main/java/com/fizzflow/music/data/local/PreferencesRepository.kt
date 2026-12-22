@@ -16,6 +16,7 @@ import com.fizzflow.music.model.BackgroundStyle
 import com.fizzflow.music.model.CustomSourceConfig
 import com.fizzflow.music.model.LoginProvider
 import com.fizzflow.music.model.PlaybackRepeatMode
+import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.SubsonicConfig
 import com.fizzflow.music.model.ThemePreset
 import com.fizzflow.music.model.UserAccount
@@ -38,6 +39,10 @@ class PreferencesRepository(private val context: Context) {
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val BACKGROUND_STYLE = stringPreferencesKey("background_style")
         val AUDIO_EFFECT = stringPreferencesKey("audio_effect")
+        val PLAYBACK_VIBE = stringPreferencesKey("playback_vibe")
+        val SMOOTH_AUDIO_FADE = booleanPreferencesKey("smooth_audio_fade")
+        val VOLUME_NORMALIZATION = booleanPreferencesKey("volume_normalization")
+        val BLUETOOTH_LYRICS = booleanPreferencesKey("bluetooth_lyrics")
         val DYNAMIC_COVER_GLOW = booleanPreferencesKey("dynamic_cover_glow")
         val AUTO_SIMPLIFY_CHINESE = booleanPreferencesKey("auto_simplify_chinese")
         val SMART_TASTE_RECOMMEND = booleanPreferencesKey("smart_taste_recommend")
@@ -85,6 +90,10 @@ class PreferencesRepository(private val context: Context) {
             themePreset = ThemePreset.fromId(prefs[Keys.THEME_PRESET]),
             backgroundStyle = BackgroundStyle.fromId(prefs[Keys.BACKGROUND_STYLE]),
             audioEffectPreset = AudioEffectPreset.fromId(prefs[Keys.AUDIO_EFFECT]),
+            playbackVibePreset = PlaybackVibePreset.fromId(prefs[Keys.PLAYBACK_VIBE]),
+            smoothAudioFade = prefs[Keys.SMOOTH_AUDIO_FADE] ?: true,
+            volumeNormalization = prefs[Keys.VOLUME_NORMALIZATION] ?: true,
+            bluetoothLyricsEnabled = prefs[Keys.BLUETOOTH_LYRICS] ?: true,
             dynamicCoverGlow = prefs[Keys.DYNAMIC_COVER_GLOW] ?: true,
             autoSimplifyChinese = prefs[Keys.AUTO_SIMPLIFY_CHINESE] ?: true,
             smartTasteRecommend = prefs[Keys.SMART_TASTE_RECOMMEND] ?: true,
@@ -182,6 +191,22 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAudioEffectPreset(preset: AudioEffectPreset) {
         context.userPrefsDataStore.edit { it[Keys.AUDIO_EFFECT] = preset.id }
+    }
+
+    suspend fun setPlaybackVibePreset(preset: PlaybackVibePreset) {
+        context.userPrefsDataStore.edit { it[Keys.PLAYBACK_VIBE] = preset.id }
+    }
+
+    suspend fun setSmoothAudioFade(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.SMOOTH_AUDIO_FADE] = enabled }
+    }
+
+    suspend fun setVolumeNormalization(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.VOLUME_NORMALIZATION] = enabled }
+    }
+
+    suspend fun setBluetoothLyricsEnabled(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.BLUETOOTH_LYRICS] = enabled }
     }
 
     suspend fun setDynamicCoverGlow(enabled: Boolean) {

@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecentPlayEntity::class,
         LyricsCacheEntity::class,
         DislikedSongEntity::class,
-        ArtistAffinityEntity::class
+        ArtistAffinityEntity::class,
+        LyricOffsetEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FizzFlowDatabase : RoomDatabase() {
@@ -73,6 +74,21 @@ abstract class FizzFlowDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyric_offsets` (
+                        `songId` TEXT NOT NULL,
+                        `offsetMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`songId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): FizzFlowDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -80,7 +96,7 @@ abstract class FizzFlowDatabase : RoomDatabase() {
                     FizzFlowDatabase::class.java,
                     "fizzflow_music.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

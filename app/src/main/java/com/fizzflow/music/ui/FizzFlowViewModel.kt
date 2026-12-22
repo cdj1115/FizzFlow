@@ -23,8 +23,10 @@ import com.fizzflow.music.model.CustomSourceConfig
 import com.fizzflow.music.model.FeedChannel
 import com.fizzflow.music.model.ListeningScene
 import com.fizzflow.music.model.LoginProvider
+import com.fizzflow.music.model.LrcParser
 import com.fizzflow.music.model.LyricLine
 import com.fizzflow.music.model.PlaybackRepeatMode
+import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Playlist
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.SubsonicConfig
@@ -33,14 +35,18 @@ import com.fizzflow.music.model.UserAccount
 import com.fizzflow.music.model.UserPreferences
 import com.fizzflow.music.model.WebDavConfig
 import com.fizzflow.music.player.AudioEffectBus
+import com.fizzflow.music.player.MediaCacheManager
+import com.fizzflow.music.player.PlaybackSessionBridge
 import com.fizzflow.music.player.PlaybackSnapshot
 import com.fizzflow.music.player.PlayerController
 import com.fizzflow.music.player.StreamAuthRegistry
 import com.fizzflow.music.ui.components.savePickedAvatarToInternal
 import com.fizzflow.music.util.ChineseTextNormalizer
 import android.net.Uri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -89,9 +95,11 @@ data class FizzFlowUiState(
     val playback: PlaybackSnapshot = PlaybackSnapshot(),
     val currentLyrics: List<LyricLine> = emptyList(),
     val currentLyricsSource: String? = null,
+    val currentLyricOffsetMs: Long = 0L,
     val isLoadingLyrics: Boolean = false,
     val lyricsSearchResults: List<OnlineLyricCandidate> = emptyList(),
     val isSearchingLyrics: Boolean = false,
+    val cachedAudioSizeLabel: String = "0.0 MB",
     val preferences: UserPreferences = UserPreferences(),
     val hasAudioPermission: Boolean = false,
     val isScanning: Boolean = false,
@@ -138,9 +146,11 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private val activeSceneFlow = MutableStateFlow(ListeningScene.POP_DEFAULT)
     private val currentLyricsFlow = MutableStateFlow<List<LyricLine>>(emptyList())
     private val currentLyricsSourceFlow = MutableStateFlow<String?>(null)
+    private val currentLyricOffsetMsFlow = MutableStateFlow(0L)
     private val isLoadingLyricsFlow = MutableStateFlow(false)
     private val lyricsSearchResultsFlow = MutableStateFlow<List<OnlineLyricCandidate>>(emptyList())
     private val isSearchingLyricsFlow = MutableStateFlow(false)
+    private val cachedAudioSizeFlow = MutableStateFlow("0.0 MB")
     private val hasPermissionFlow = MutableStateFlow(musicRepo.hasAudioPermission())
     private val isScanningFlow = MutableStateFlow(false)
     private val sleepTimerRemainingFlow = MutableStateFlow<Int?>(null)
@@ -172,6 +182,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             loadLyricsForSong(song)
+            refreshAudioCacheStats()
             if (song.isPreviewClip) {
                 tryAutoUpgradePreviewSong(song)
             }
@@ -273,14 +284,22 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private val runtimeFlagsFlow = combine(
+        hasPermissionFlow,
+        isScanningFlow,
+        currentLyricOffsetMsFlow,
+        cachedAudioSizeFlow
+    ) { perm, scanning, lyricOffset, cacheLabel ->
+        RuntimeFlags(perm, scanning, lyricOffset, cacheLabel)
+    }
+
     private val metaBundleFlow = combine(
         selectedTabFlow,
         activeChannelFlow,
         tasteSnapshotFlow,
-        hasPermissionFlow,
-        isScanningFlow
-    ) { tab, channel, taste, perm, scanning ->
-        MetaBundle(tab, channel, taste, perm, scanning)
+        runtimeFlagsFlow
+    ) { tab, channel, taste, flags ->
+        MetaBundle(tab, channel, taste, flags)
     }
 
     private val lyricsBundleFlow = combine(
@@ -350,12 +369,14 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             playback = playback,
             currentLyrics = extras.overlay.lyricsBundle.lines,
             currentLyricsSource = extras.overlay.lyricsBundle.sourceLabel,
+            currentLyricOffsetMs = meta.flags.lyricOffsetMs,
             isLoadingLyrics = extras.overlay.lyricsBundle.isLoading,
             lyricsSearchResults = extras.overlay.lyricsBundle.searchResults,
             isSearchingLyrics = extras.overlay.lyricsBundle.isSearching,
+            cachedAudioSizeLabel = meta.flags.cachedAudioSizeLabel,
             preferences = prefs,
-            hasAudioPermission = meta.hasPermission,
-            isScanning = meta.isScanning,
+            hasAudioPermission = meta.flags.hasPermission,
+            isScanning = meta.flags.isScanning,
             sleepTimerRemainingSec = extras.overlay.sleepTimerSec,
             statusMessage = extras.overlay.statusMessage,
             loginPromptReason = extras.overlay.loginPromptReason
@@ -384,15 +405,70 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
         }
 
-        // 同步持久化通勤音效预设到后台 EQ 引擎
+        // 同步持久化通勤音效与跨音源响度均衡到后台 DSP 引擎
         viewModelScope.launch {
             prefsRepo.preferencesFlow
-                .map { it.audioEffectPreset }
+                .map { it.audioEffectPreset to it.volumeNormalization }
                 .distinctUntilChanged()
-                .collect { preset ->
-                    AudioEffectBus.update(preset)
+                .collect { (preset, norm) ->
+                    AudioEffectBus.update(preset, norm)
                 }
         }
+
+        // 同步柔和淡入淡出与倍速升降调氛围到播控器
+        viewModelScope.launch {
+            prefsRepo.preferencesFlow
+                .map { it.smoothAudioFade to it.playbackVibePreset }
+                .distinctUntilChanged()
+                .collect { (smoothFade, vibe) ->
+                    playerController.setSmoothFadeEnabled(smoothFade)
+                    playerController.setVibePreset(vibe)
+                }
+        }
+
+        // 桥接锁屏与通知栏一键点红心收藏
+        PlaybackSessionBridge.onToggleFavoriteFromLockScreen = { songId ->
+            toggleFavorite(songId)
+        }
+        viewModelScope.launch {
+            musicRepo.favoriteIdsFlow.collect { favIds ->
+                PlaybackSessionBridge.syncFavoriteIds(favIds)
+            }
+        }
+
+        // 蓝牙车载 / 智能手表 AVRCP 实时歌词投送（仅在活跃歌词行切换时无损刷新标题）
+        viewModelScope.launch {
+            combine(
+                playerController.state.map { it.currentSong to (it.positionMs / 350L) }.distinctUntilChanged(),
+                currentLyricsFlow,
+                currentLyricOffsetMsFlow,
+                prefsRepo.preferencesFlow.map { it.bluetoothLyricsEnabled to it.autoSimplifyChinese }.distinctUntilChanged()
+            ) { (song, posBucket), lines, offsetMs, (btEnabled, simplify) ->
+                if (song == null || song.isLiveStream) return@combine null
+                val approxPosMs = posBucket * 350L
+                val activeIdx = LrcParser.findActiveIndex(lines, (approxPosMs + offsetMs).coerceAtLeast(0L))
+                val timedLine = if (activeIdx in lines.indices && lines[activeIdx].isTimed) {
+                    ChineseTextNormalizer.normalizeIfEnabled(lines[activeIdx].text, simplify)
+                } else {
+                    null
+                }
+                val (title, artist) = PlaybackSessionBridge.formatMetadataForDisplay(
+                    songTitle = song.displayTitle(simplify),
+                    songArtist = song.displayArtist(simplify),
+                    activeLyricLine = timedLine,
+                    bluetoothLyricsEnabled = btEnabled
+                )
+                Triple(song.id, title, artist)
+            }
+                .distinctUntilChanged()
+                .collect { payload ->
+                    if (payload != null) {
+                        playerController.updateDisplayMetadata(payload.first, payload.second, payload.third)
+                    }
+                }
+        }
+
+        refreshAudioCacheStats()
 
         // 实时记录累计通勤听歌时长（播放时每 10 秒落盘一次）
         viewModelScope.launch {
@@ -1364,16 +1440,41 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         if (song.isLiveStream) {
             currentLyricsFlow.value = emptyList()
             currentLyricsSourceFlow.value = null
+            currentLyricOffsetMsFlow.value = 0L
             isLoadingLyricsFlow.value = false
             return
         }
         lyricsLoadJob = viewModelScope.launch {
             isLoadingLyricsFlow.value = true
+            currentLyricOffsetMsFlow.value = lyricsRepo.getSongLyricOffsetMs(song.id)
             val result = lyricsRepo.loadLyrics(song)
             currentLyricsFlow.value = result.lines
             currentLyricsSourceFlow.value = result.sourceLabel
             isLoadingLyricsFlow.value = false
         }
+    }
+
+    /**
+     * 歌词 ±0.5s 时间轴校准（传入 0L 则一键归零），并自动为当前单曲永久记住偏移量。
+     */
+    fun adjustCurrentLyricOffset(deltaMs: Long) {
+        val song = playerController.state.value.currentSong ?: return
+        val nextOffset = if (deltaMs == 0L) {
+            0L
+        } else {
+            (currentLyricOffsetMsFlow.value + deltaMs).coerceIn(-30_000L, 30_000L)
+        }
+        currentLyricOffsetMsFlow.value = nextOffset
+        viewModelScope.launch {
+            lyricsRepo.saveSongLyricOffsetMs(song.id, nextOffset)
+        }
+        val msg = if (nextOffset == 0L) {
+            "歌词时间轴已恢复默认 (0.0s)"
+        } else {
+            val dir = if (nextOffset > 0L) "提前" else "延后"
+            "歌词已$dir ${"%.1f".format(kotlin.math.abs(nextOffset) / 1000.0)} 秒（已自动为该曲记住）"
+        }
+        showStatus(msg)
     }
 
     fun searchOnlineLyrics(query: String) {
@@ -1426,9 +1527,59 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
 
     fun setAudioEffectPreset(preset: AudioEffectPreset) {
         viewModelScope.launch {
-            AudioEffectBus.update(preset)
+            AudioEffectBus.update(preset, uiState.value.preferences.volumeNormalization)
             prefsRepo.setAudioEffectPreset(preset)
             showStatus("听感音效：${preset.displayName}")
+        }
+    }
+
+    fun setPlaybackVibePreset(preset: PlaybackVibePreset) {
+        viewModelScope.launch {
+            playerController.setVibePreset(preset)
+            prefsRepo.setPlaybackVibePreset(preset)
+            showStatus("声场节奏：${preset.displayName}")
+        }
+    }
+
+    fun setSmoothAudioFade(enabled: Boolean) {
+        viewModelScope.launch {
+            playerController.setSmoothFadeEnabled(enabled)
+            prefsRepo.setSmoothAudioFade(enabled)
+            showStatus(if (enabled) "已开启护耳柔和淡入淡出" else "已关闭柔和淡入淡出")
+        }
+    }
+
+    fun setVolumeNormalization(enabled: Boolean) {
+        viewModelScope.launch {
+            AudioEffectBus.update(uiState.value.preferences.audioEffectPreset, enabled)
+            prefsRepo.setVolumeNormalization(enabled)
+            showStatus(if (enabled) "已开启跨音源防爆音响度均衡" else "已关闭响度均衡")
+        }
+    }
+
+    fun setBluetoothLyricsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setBluetoothLyricsEnabled(enabled)
+            showStatus(if (enabled) "已开启蓝牙车载 / 手表实时歌词投送" else "已恢复标准歌名蓝牙显示")
+        }
+    }
+
+    fun refreshAudioCacheStats() {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                MediaCacheManager.getCachedBytes(app.applicationContext)
+            }
+            cachedAudioSizeFlow.value = MediaCacheManager.formatCacheSizeMb(bytes)
+        }
+    }
+
+    fun clearAudioCache() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                MediaCacheManager.clearAllCachedAudio(app.applicationContext)
+            }
+            cachedAudioSizeFlow.value = "0.0 MB"
+            showStatus("已清理本地边听边存音频缓存")
         }
     }
 
@@ -1520,6 +1671,9 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        if (PlaybackSessionBridge.onToggleFavoriteFromLockScreen != null) {
+            PlaybackSessionBridge.onToggleFavoriteFromLockScreen = null
+        }
         sleepTimerJob?.cancel()
         lyricsLoadJob?.cancel()
         listenTickerJob?.cancel()
@@ -1566,12 +1720,18 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         val topFavoredArtists: List<String> = emptyList()
     )
 
+    private data class RuntimeFlags(
+        val hasPermission: Boolean,
+        val isScanning: Boolean,
+        val lyricOffsetMs: Long,
+        val cachedAudioSizeLabel: String
+    )
+
     private data class MetaBundle(
         val tab: RootTab,
         val channel: FeedChannel,
         val taste: TasteSnapshot,
-        val hasPermission: Boolean,
-        val isScanning: Boolean
+        val flags: RuntimeFlags
     )
 
     private data class LyricsBundle(
