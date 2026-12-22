@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fizzflow.music.model.AudioEffectPreset
+import com.fizzflow.music.model.FeedChannel
 import com.fizzflow.music.model.LrcParser
 import com.fizzflow.music.model.PlaybackRepeatMode
 import com.fizzflow.music.model.Song
@@ -110,6 +112,8 @@ fun DiscoverFeedScreen(
     accentColor: Color,
     onOpenModeDrawer: () -> Unit,
     onRefreshBatch: () -> Unit,
+    onToggleRadioMode: () -> Unit,
+    onOpenFullListenHub: () -> Unit,
     onSelectTrackAt: (Int) -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -130,6 +134,8 @@ fun DiscoverFeedScreen(
     val queue = state.playback.queue
     val currentIndex = state.playback.currentIndex
     val isLoggedIn = state.preferences.account.isLoggedIn
+    val isRadioMode = state.activeChannel is FeedChannel.OnlineRadio ||
+        state.playback.currentSong?.isLiveStream == true
     var showLyricsMode by remember { mutableStateOf(false) }
     val heartBursts = remember { mutableStateListOf<HeartBurst>() }
     var nextBurstId by remember { mutableLongStateOf(1L) }
@@ -191,15 +197,22 @@ fun DiscoverFeedScreen(
                     },
                     lyrics = if (isCurrentPage) state.currentLyrics else emptyList(),
                     lyricsSourceLabel = if (isCurrentPage) state.currentLyricsSource else null,
+                    liveNowPlayingTitle = if (isCurrentPage) state.playback.liveNowPlayingTitle else null,
                     isLoadingLyrics = isCurrentPage && state.isLoadingLyrics,
                     audioEffectPreset = state.preferences.audioEffectPreset,
                     simplifyChinese = state.preferences.autoSimplifyChinese,
                     isFavorite = isFavorite,
-                    showLyricsMode = showLyricsMode,
+                    showLyricsMode = showLyricsMode && !song.isLiveStream,
                     repeatMode = state.preferences.repeatMode,
                     accentColor = accentColor,
-                    onToggleLyricsMode = { showLyricsMode = !showLyricsMode },
+                    onToggleLyricsMode = {
+                        if (!song.isLiveStream) {
+                            showLyricsMode = !showLyricsMode
+                        }
+                    },
                     onToggleSimplifyChinese = onToggleSimplifyChinese,
+                    onOpenFullListenHub = onOpenFullListenHub,
+                    onToggleRadioMode = onToggleRadioMode,
                     onDoubleTapAt = { tapOffset ->
                         heartBursts.add(
                             HeartBurst(
@@ -226,14 +239,16 @@ fun DiscoverFeedScreen(
 
         // 顶部单行极简导航栏：左「≡ 听歌模式 + 跳动声波」，右「去登录(未登时) + 定时 + 搜索」
         DiscoverTopBar(
-            modeLabel = state.activeScene.label,
+            modeLabel = if (isRadioMode) "连续广播" else state.activeScene.label,
             isPlaying = state.playback.isPlaying,
             isLoadingPop = state.isLoadingPop,
             isLoggedIn = isLoggedIn,
+            isRadioMode = isRadioMode,
             sleepTimerRemainingSec = state.sleepTimerRemainingSec,
             accentColor = accentColor,
             onOpenModeDrawer = onOpenModeDrawer,
             onRefreshBatch = onRefreshBatch,
+            onToggleRadioMode = onToggleRadioMode,
             onOpenSleepTimer = onOpenSleepTimer,
             onOpenLogin = onOpenLogin,
             onOpenSearch = onGoToLibrary,
@@ -253,10 +268,12 @@ private fun DiscoverTopBar(
     isPlaying: Boolean,
     isLoadingPop: Boolean,
     isLoggedIn: Boolean,
+    isRadioMode: Boolean,
     sleepTimerRemainingSec: Int?,
     accentColor: Color,
     onOpenModeDrawer: () -> Unit,
     onRefreshBatch: () -> Unit,
+    onToggleRadioMode: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenLogin: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -317,28 +334,59 @@ private fun DiscoverTopBar(
                 }
             }
 
-            // 一键「换一批」抖音/华语新鲜热歌
+            // 一键切换「24h 连续流行广播（全程完整歌不中断）」与「点播模式」
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .clickable(enabled = !isLoadingPop, onClick = onRefreshBatch)
+                    .background(if (isRadioMode) accentColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
+                    .border(
+                        width = 1.dp,
+                        color = if (isRadioMode) accentColor.copy(alpha = 0.65f) else Color.Transparent,
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .clickable(onClick = onToggleRadioMode)
                     .padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Autorenew,
-                    contentDescription = "换一批热歌",
+                    imageVector = Icons.Rounded.Radio,
+                    contentDescription = "连续流行广播",
                     tint = accentColor,
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(modifier = Modifier.width(3.dp))
                 Text(
-                    text = if (isLoadingPop) "加载中" else "换一批",
-                    color = FizzTextPrimary,
+                    text = if (isRadioMode) "切回点播" else "连续听",
+                    color = if (isRadioMode) accentColor else FizzTextPrimary,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = if (isRadioMode) FontWeight.Bold else FontWeight.Medium
                 )
+            }
+
+            if (!isRadioMode) {
+                // 一键「换一批」抖音/华语新鲜热歌
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(enabled = !isLoadingPop, onClick = onRefreshBatch)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Autorenew,
+                        contentDescription = "换一批热歌",
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (isLoadingPop) "加载中" else "换一批",
+                        color = FizzTextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
             if (sleepTimerRemainingSec != null) {
@@ -393,6 +441,7 @@ private fun DiscoverSongPage(
     durationMs: Long,
     lyrics: List<com.fizzflow.music.model.LyricLine>,
     lyricsSourceLabel: String?,
+    liveNowPlayingTitle: String?,
     isLoadingLyrics: Boolean,
     audioEffectPreset: AudioEffectPreset,
     simplifyChinese: Boolean,
@@ -402,6 +451,8 @@ private fun DiscoverSongPage(
     accentColor: Color,
     onToggleLyricsMode: () -> Unit,
     onToggleSimplifyChinese: () -> Unit,
+    onOpenFullListenHub: () -> Unit,
+    onToggleRadioMode: () -> Unit,
     onDoubleTapAt: (androidx.compose.ui.geometry.Offset) -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -439,6 +490,11 @@ private fun DiscoverSongPage(
     if (!isLoggedIn) {
         floatingLine1 = "登录后解锁全曲免费畅听"
         floatingLine2 = "支持微信 / QQ / 手机号一键进入"
+    } else if (song.isLiveStream) {
+        floatingLine1 = liveNowPlayingTitle?.takeIf { it.isNotBlank() }
+            ?.let { "正在播出：${ChineseTextNormalizer.normalizeIfEnabled(it, simplifyChinese)}" }
+            ?: "24 小时连续播完整华语流行歌 · 无 30 秒限制"
+        floatingLine2 = "上下滑动可切换不同音乐电台频道"
     } else if (isBuffering) {
         floatingLine1 = "正在缓冲高音质流行曲目..."
         floatingLine2 = "上下滑动可随时切换下一首"
@@ -607,10 +663,21 @@ private fun DiscoverSongPage(
                         .basicMarquee()
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                MicroTag(
-                    text = if (song.isPreviewClip) "精华副歌" else "完整全曲",
-                    tinted = accentColor
-                )
+                when {
+                    song.isLiveStream -> MicroTag(
+                        text = "24h 连续全曲",
+                        tinted = accentColor
+                    )
+                    song.isPreviewClip -> MicroTag(
+                        text = "30s 试听 · 点此听全曲",
+                        tinted = accentColor,
+                        onClick = onOpenFullListenHub
+                    )
+                    else -> MicroTag(
+                        text = "完整全曲",
+                        tinted = accentColor
+                    )
+                }
                 Spacer(modifier = Modifier.width(5.dp))
                 MicroTag(
                     text = audioEffectPreset.shortBadge,
@@ -709,32 +776,60 @@ private fun DiscoverSongPage(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // 2.5dp 汽水式极细流光进度条
-            SlimMusicScrubber(
-                fraction = progressFraction,
-                accentColor = accentColor,
-                onPreviewChange = { previewFraction = it },
-                onSeekCommit = { frac ->
-                    if (isCurrentPage) {
-                        onSeekTo((frac * safeDuration).toLong())
-                    }
+            if (song.isLiveStream) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "● LIVE 实时正版流行广播 · 连续畅听不中断",
+                        color = FizzTextPrimary.copy(alpha = 0.90f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "切回点播 >",
+                        color = accentColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable(onClick = onToggleRadioMode)
+                    )
                 }
-            )
+            } else {
+                // 2.5dp 汽水式极细流光进度条
+                SlimMusicScrubber(
+                    fraction = progressFraction,
+                    accentColor = accentColor,
+                    onPreviewChange = { previewFraction = it },
+                    onSeekCommit = { frac ->
+                        if (isCurrentPage) {
+                            onSeekTo((frac * safeDuration).toLong())
+                        }
+                    }
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatDuration(displayPositionMs),
-                    color = FizzTextPrimary.copy(alpha = 0.72f),
-                    fontSize = 11.sp
-                )
-                Text(
-                    text = if (durationMs > 0L) formatDuration(safeDuration) else "--:--",
-                    color = FizzTextMuted,
-                    fontSize = 11.sp
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatDuration(displayPositionMs),
+                        color = FizzTextPrimary.copy(alpha = 0.72f),
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = if (durationMs > 0L) formatDuration(safeDuration) else "--:--",
+                        color = FizzTextMuted,
+                        fontSize = 11.sp
+                    )
+                }
             }
         }
     }

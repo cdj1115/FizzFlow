@@ -187,6 +187,7 @@ data class UserPreferences(
     val dynamicCoverGlow: Boolean = true,
     val autoSimplifyChinese: Boolean = true,
     val smartTasteRecommend: Boolean = true,
+    val onlyFullTracks: Boolean = false,
     val autoResumeOnLaunch: Boolean = true,
     val showDemoTracks: Boolean = true,
     val minDurationSec: Int = 30,

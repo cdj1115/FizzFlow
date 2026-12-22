@@ -6,6 +6,9 @@ import com.fizzflow.music.data.lyrics.OnlineLyricCandidate
 import com.fizzflow.music.data.recommendation.CommuteTimeMood
 import com.fizzflow.music.data.recommendation.LocalTasteEngine
 import com.fizzflow.music.data.recommendation.TasteSignalType
+import com.fizzflow.music.data.source.ClipboardSourceParser
+import com.fizzflow.music.data.source.CustomMusicSource
+import com.fizzflow.music.data.source.ImportedSourceResult
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.util.ChineseTextNormalizer
 import org.junit.Assert.assertEquals
@@ -105,5 +108,52 @@ class TasteAndChineseNormalizerTest {
             simplifyChinese = true
         )
         assertTrue(topArtists == listOf("陈奕迅"))
+
+        // 开启 onlyFullTracks 时自动隐藏全部 30s 试听片段，仅保留完整全曲
+        val onlyFull = LocalTasteEngine.filterAndRankFeed(
+            candidates = candidates,
+            dislikedIds = emptySet(),
+            dislikedCanonicalKeys = emptySet(),
+            artistScores = emptyMap(),
+            favoriteIds = emptySet(),
+            smartRankingEnabled = true,
+            onlyFullTracks = true
+        )
+        assertEquals(1, onlyFull.size)
+        assertEquals("id_eason_full", onlyFull.first().id)
+    }
+
+    @Test
+    fun parsesClipboardTokensSearchApisAndInlinePlaylists() {
+        // 1. 尾参搜索地址自动补齐 {query}
+        val searchRes = ClipboardSourceParser.parseFromText("https://music-api.example.com/v1/search?keyword=")
+        assertTrue(searchRes is ImportedSourceResult.ReadyConfig)
+        val searchCfg = (searchRes as ImportedSourceResult.ReadyConfig).config
+        assertEquals("https://music-api.example.com/v1/search?keyword={query}", searchCfg.searchApiTemplate)
+        assertTrue(searchCfg.hasSearchApi)
+
+        // 2. JSON 分享口令识别
+        val jsonToken = """{"name":"我的全曲源","playlistUrl":"https://cdn.example.com/hits.m3u","searchApi":"https://api.example.com/s?kw=%s"}"""
+        val tokenRes = ClipboardSourceParser.parseFromText(jsonToken) as ImportedSourceResult.ReadyConfig
+        assertEquals("我的全曲源", tokenRes.config.sourceName)
+        assertEquals("https://cdn.example.com/hits.m3u", tokenRes.config.playlistUrl)
+        assertEquals("https://api.example.com/s?kw={query}", tokenRes.config.searchApiTemplate)
+
+        // 3. 多行纯文本直链歌单与嵌套 JSON 响应解析
+        val inlineLines = """
+            周杰伦 - 晴天 https://cdn.example.com/jay_qingtian.mp3
+            邓紫棋 - 泡沫 https://cdn.example.com/gem_paomo.flac
+        """.trimIndent()
+        val parsedInline = CustomMusicSource.parseM3uPlaylist(inlineLines, "导入歌单")
+        assertEquals(2, parsedInline.size)
+        assertEquals("周杰伦", parsedInline[0].artist)
+        assertEquals("晴天", parsedInline[0].title)
+        assertFalse(parsedInline[0].isPreviewClip)
+
+        val nestedJson = """{"code":200,"data":{"songs":[{"songName":"起风了","singer":"买辣椒也用券","play_url":"https://cdn.example.com/wind.mp3","duration":325}]}}"""
+        val nestedSongs = CustomMusicSource.parseStandardJsonSongs(nestedJson, "自定义源")
+        assertEquals(1, nestedSongs.size)
+        assertEquals("起风了", nestedSongs[0].title)
+        assertEquals(325_000L, nestedSongs[0].durationMs)
     }
 }

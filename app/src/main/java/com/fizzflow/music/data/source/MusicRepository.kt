@@ -68,6 +68,9 @@ class MusicRepository(
 
     fun loadOfflineFallbackSongs(): List<Song> = demoSource.loadSongsBlockingSafe()
 
+    fun loadBuiltInOpenFullSongs(): List<Song> = fallbackOpenPopSource.loadInstantMandoDouyinSongs() +
+        fallbackOpenPopSource.loadInstantSeedPopSongs()
+
     suspend fun fetchFreshPopularBatch(preferredArtists: List<String> = emptyList()): Result<List<Song>> =
         hitPopSource.fetchFreshPopularBatch(preferredArtists)
 

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fizzflow.music.data.source.LocalMediaStoreSource
+import com.fizzflow.music.model.FeedChannel
 import com.fizzflow.music.model.Playlist
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.ThemePreset
@@ -46,6 +47,7 @@ import com.fizzflow.music.ui.components.CustomSourceConfigSheet
 import com.fizzflow.music.ui.components.DislikedSongsSheet
 import com.fizzflow.music.ui.components.FizzBottomBarContainer
 import com.fizzflow.music.ui.components.FolderFilterSheet
+import com.fizzflow.music.ui.components.FullListenUpgradeSheet
 import com.fizzflow.music.ui.components.ListeningModeDrawerSheet
 import com.fizzflow.music.ui.components.LoginSheet
 import com.fizzflow.music.ui.components.LyricsSearchSheet
@@ -101,6 +103,18 @@ fun FizzFlowRoot(
     var showAudioEffectSheet by remember { mutableStateOf(false) }
     var showLyricsSearchSheet by remember { mutableStateOf(false) }
     var showDislikedSongsSheet by remember { mutableStateOf(false) }
+    var showFullListenHubSheet by remember { mutableStateOf(false) }
+
+    val isRadioMode = state.activeChannel is FeedChannel.OnlineRadio ||
+        state.playback.currentSong?.isLiveStream == true
+
+    val playlistFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            viewModel.importSourceFromFileUri(pickedUri)
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -148,6 +162,7 @@ fun FizzFlowRoot(
             drawerContent = {
                 ListeningModeDrawerSheet(
                     activeScene = state.activeScene,
+                    isRadioMode = isRadioMode,
                     greeting = prefs.buildGreeting(),
                     isLoggedIn = prefs.account.isLoggedIn,
                     avatarPreset = prefs.avatarPreset,
@@ -158,6 +173,14 @@ fun FizzFlowRoot(
                     onSelectScene = { scene ->
                         coroutineScope.launch { drawerState.close() }
                         viewModel.selectScene(scene)
+                    },
+                    onStartRadioMode = {
+                        coroutineScope.launch { drawerState.close() }
+                        viewModel.startContinuousRadioMode()
+                    },
+                    onOpenFullListenHub = {
+                        coroutineScope.launch { drawerState.close() }
+                        showFullListenHubSheet = true
                     },
                     onOpenAvatarOrProfile = {
                         coroutineScope.launch { drawerState.close() }
@@ -184,6 +207,8 @@ fun FizzFlowRoot(
                         accentColor = activeAccent,
                         onOpenModeDrawer = openModeDrawer,
                         onRefreshBatch = { viewModel.refreshPopularBatch(isInitialBoot = false) },
+                        onToggleRadioMode = viewModel::toggleContinuousRadioMode,
+                        onOpenFullListenHub = { showFullListenHubSheet = true },
                         onSelectTrackAt = { viewModel.selectTrackAt(it, autoPlay = true) },
                         onNext = viewModel::nextTrack,
                         onSeekTo = viewModel::seekTo,
@@ -246,7 +271,9 @@ fun FizzFlowRoot(
                         onToggleDynamicGlow = viewModel::setDynamicCoverGlow,
                         onToggleSimplifyChinese = viewModel::setAutoSimplifyChinese,
                         onToggleSmartTasteRecommend = viewModel::setSmartTasteRecommend,
+                        onToggleOnlyFullTracks = viewModel::setOnlyFullTracks,
                         onOpenDislikedSongs = { showDislikedSongsSheet = true },
+                        onOpenFullListenHub = { showFullListenHubSheet = true },
                         onToggleAutoResume = viewModel::setAutoResume,
                         onToggleShowDemoTracks = viewModel::setShowDemoTracks,
                         onSelectMinDuration = viewModel::setMinDurationSec,
@@ -416,7 +443,34 @@ fun FizzFlowRoot(
                 isBusy = state.isSyncingCloud,
                 accentColor = activeAccent,
                 onSaveAndTest = { cfg, cb -> viewModel.saveAndTestCustomSource(cfg, cb) },
+                onImportClipboardText = { txt, cb -> viewModel.importSourceFromClipboardText(txt, cb) },
+                onPickPlaylistFile = { playlistFilePickerLauncher.launch(arrayOf("*/*")) },
                 onDismiss = { showCustomSourceSheet = false }
+            )
+        }
+
+        if (showFullListenHubSheet) {
+            FullListenUpgradeSheet(
+                onlyFullTracks = prefs.onlyFullTracks,
+                isRadioMode = isRadioMode,
+                localSongCount = state.localSongCount,
+                customSongCount = state.customSourceSongCount,
+                cloudSongCount = state.webDavSongCount + state.subsonicSongCount,
+                accentColor = activeAccent,
+                onStartContinuousRadio = viewModel::startContinuousRadioMode,
+                onImportClipboardText = { txt, cb -> viewModel.importSourceFromClipboardText(txt, cb) },
+                onPickPlaylistFile = { playlistFilePickerLauncher.launch(arrayOf("*/*")) },
+                onScanLocalMusic = {
+                    if (state.hasAudioPermission) {
+                        viewModel.refreshLibrary(silent = false)
+                    } else {
+                        requestAudioPermissions()
+                    }
+                },
+                onOpenWebDavConfig = { showWebDavSheet = true },
+                onOpenCustomSourceConfig = { showCustomSourceSheet = true },
+                onToggleOnlyFullTracks = viewModel::setOnlyFullTracks,
+                onDismiss = { showFullListenHubSheet = false }
             )
         }
 

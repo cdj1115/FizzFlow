@@ -11,6 +11,8 @@ import com.fizzflow.music.data.lyrics.OnlineLyricCandidate
 import com.fizzflow.music.data.recommendation.LocalTasteEngine
 import com.fizzflow.music.data.recommendation.TasteSignalType
 import com.fizzflow.music.data.source.AudiusPopMusicSource
+import com.fizzflow.music.data.source.ClipboardSourceParser
+import com.fizzflow.music.data.source.ImportedSourceResult
 import com.fizzflow.music.data.source.MusicRepository
 import com.fizzflow.music.data.source.PopCategoryTag
 import com.fizzflow.music.data.source.RadioGenreTag
@@ -463,52 +465,76 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             // 打开 App 时根据当前时间给出一条轻盈问候提示
             showStatus(prefs.buildLaunchGreetingToast())
 
-            // 先加载用户订阅的自定义直链歌单（若已配置）
+            // 1. 先同步快速扫描手机本地音频与已导入的自定义歌单，保证自有完整全曲启动即排在最前
+            val (local, demo) = musicRepo.scanLocalAndDemoSongs()
+            rawLocalSongsFlow.value = local
+            rawDemoSongsFlow.value = demo
+            hasPermissionFlow.value = musicRepo.hasAudioPermission()
+
             if (prefs.customSourceConfig.hasPlaylist) {
-                launch {
-                    musicRepo.loadCustomPlaylistSongs(prefs.customSourceConfig).onSuccess { customSongs ->
-                        customSongs.forEach { knownOnlineMap[it.id] = it }
-                        customPlaylistSongsFlow.value = customSongs
-                    }
+                musicRepo.loadCustomPlaylistSongs(prefs.customSourceConfig).onSuccess { customSongs ->
+                    customSongs.forEach { knownOnlineMap[it.id] = it }
+                    customPlaylistSongsFlow.value = customSongs
                 }
             }
 
-            // 立刻从国内直连的抖音与华语热歌动态池拉取全新一批热门歌曲（彻底告别固定 19 首）
+            // 2. 拉取在线流行热歌并与本地/自定义/网盘完整全曲融合（完整全曲自动置顶）
             launch { refreshPopularBatch(isInitialBoot = true, avoidFirstId = prefs.lastPlayedSongId) }
-            launch { refreshLibrary(silent = true) }
             if (prefs.webDavConfig.isConfigured || prefs.subsonicConfig.isConfigured) {
-                launch { syncCloudSources(silent = true) }
+                launch {
+                    syncCloudSources(silent = true)
+                    // 网盘同步完成后若开启了只听全曲，自动刷新进队列
+                    if (prefs.onlyFullTracks && activeChannelFlow.value !is FeedChannel.OnlineRadio) {
+                        refreshPopularBatch(isInitialBoot = true, avoidFirstId = playerController.state.value.currentSong?.id)
+                    }
+                }
             }
         }
     }
 
     /**
-     * 一键「换一批」：每次从 60+ 抖音爆款与华语热门歌手池（混入本地识别的偏爱歌手）重新拉取，并按黑名单过滤 + 本地口味与时段排序。
+     * 一键「换一批」：优先排布用户本地/网盘/自定义全曲，若开启「只听完整全曲」则彻底隐藏 30 秒试听片段。
      */
     fun refreshPopularBatch(isInitialBoot: Boolean = false, avoidFirstId: String? = null) {
         viewModelScope.launch {
             isLoadingPopFlow.value = true
             val prefs = prefsRepo.preferencesFlow.first()
             val taste = tasteSnapshotFlow.value
-            val preferred = if (prefs.smartTasteRecommend) taste.topFavoredArtists else emptyList()
-            val res = musicRepo.fetchFreshPopularBatch(preferredArtists = preferred)
+            val userFullSongs = (customPlaylistSongsFlow.value + cloudSongsFlow.value + rawLocalSongsFlow.value)
+                .filterNot { it.isPreviewClip }
+
+            val onlineFetched = if (prefs.onlyFullTracks) {
+                emptyList()
+            } else {
+                val preferred = if (prefs.smartTasteRecommend) taste.topFavoredArtists else emptyList()
+                musicRepo.fetchFreshPopularBatch(preferredArtists = preferred).getOrDefault(emptyList())
+            }
             isLoadingPopFlow.value = false
 
-            res.onSuccess { fetched ->
-                val customSongs = customPlaylistSongsFlow.value
+            val baseCandidates = when {
+                prefs.onlyFullTracks && userFullSongs.isNotEmpty() -> userFullSongs
+                prefs.onlyFullTracks -> {
+                    // 用户尚未导入本地或网盘全曲时，用内置开放完整长曲兜底
+                    (musicRepo.loadBuiltInOpenFullSongs() + visibleSongsFlow.value).distinctBy { it.id }
+                }
+                else -> userFullSongs + onlineFetched
+            }
+
+            if (baseCandidates.isNotEmpty()) {
                 val favIds = uiState.value.favoriteIds
                 val combined = LocalTasteEngine.filterAndRankFeed(
-                    candidates = customSongs + fetched,
+                    candidates = baseCandidates,
                     dislikedIds = taste.dislikedIds,
                     dislikedCanonicalKeys = taste.dislikedCanonicalKeys,
                     artistScores = taste.artistScoreMap,
                     favoriteIds = favIds,
                     smartRankingEnabled = prefs.smartTasteRecommend,
+                    onlyFullTracks = prefs.onlyFullTracks,
                     avoidFirstId = avoidFirstId ?: playerController.state.value.currentSong?.id
                 )
                 if (combined.isEmpty()) {
-                    showStatus("当前候选歌曲均已被屏蔽，可在「我的 → 不感兴趣黑名单」恢复")
-                    return@onSuccess
+                    showStatus("当前候选歌曲均已被过滤，可关闭「只听完整全曲」或在黑名单中恢复")
+                    return@launch
                 }
                 combined.forEach { knownOnlineMap[it.id] = it }
                 popSongsFlow.value = combined
@@ -529,15 +555,20 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 if (!isInitialBoot) {
-                    val hint = if (prefs.smartTasteRecommend && taste.topFavoredArtists.isNotEmpty()) {
-                        "已结合你的口味换上新鲜热歌 (${combined.size} 首)"
-                    } else {
-                        "已为你换上全新一批热门流行歌 (${combined.size} 首)"
+                    val hint = when {
+                        prefs.onlyFullTracks && userFullSongs.isEmpty() ->
+                            "已开启只播完整全曲（导入本地 MP3 / 网盘 / 剪贴板歌单可扩充更多热歌）"
+                        prefs.onlyFullTracks ->
+                            "已为你刷新 ${combined.size} 首完整版全曲（已隐藏 30 秒片段）"
+                        userFullSongs.isNotEmpty() ->
+                            "已优先排入你的 ${userFullSongs.size} 首完整全曲 + 新鲜热榜"
+                        else ->
+                            "已为你换上全新一批热门流行歌 (${combined.size} 首)"
                     }
                     showStatus(hint)
                 }
-            }.onFailure {
-                // 仅当完全断网/飞行模式时使用本地离线曲库或演示曲兜底
+            } else {
+                // 完全断网/飞行模式兜底
                 if (!hasInitializedQueue && playerController.state.value.queue.isEmpty()) {
                     val localOrDemo = visibleSongsFlow.value.ifEmpty { offlineFallbackSongs }
                     if (localOrDemo.isNotEmpty()) {
@@ -675,16 +706,19 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             rawDemoSongsFlow.value = demo
             isScanningFlow.value = false
 
-            if (!silent) {
-                val msg = if (local.isNotEmpty()) {
-                    "已扫描到 ${local.size} 首本地音频"
-                } else if (hasPermissionFlow.value) {
-                    "暂未在手机中找到本地音频，可直接听「流行歌曲」或接入私人云"
-                } else {
-                    "请先授权读取手机音频"
-                }
-                showStatus(msg)
+        if (!silent) {
+            val msg = if (local.isNotEmpty()) {
+                "已扫描到 ${local.size} 首本地完整音频，已自动排入优先播放队列"
+            } else if (hasPermissionFlow.value) {
+                "暂未在手机中找到本地音频，可把 MP3 放入 Music 文件夹或开启连续流行广播"
+            } else {
+                "请先授权读取手机音频"
             }
+            showStatus(msg)
+            if (local.isNotEmpty() && activeChannelFlow.value !is FeedChannel.OnlineRadio) {
+                refreshPopularBatch(isInitialBoot = false)
+            }
+        }
         }
     }
 
@@ -707,6 +741,93 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             }.onFailure { err ->
                 showStatus("在线曲库拉取失败：${err.message ?: "请检查网络"}")
             }
+        }
+    }
+
+    /**
+     * 一键导入剪贴板中的音源接口 / M3U / JSON 歌单，并立即刷新队列播放完整全曲。
+     */
+    fun importSourceFromClipboardText(
+        rawClipboardText: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val currentCfg = uiState.value.preferences.customSourceConfig
+        when (val parsed = ClipboardSourceParser.parseFromText(rawClipboardText, currentCfg, app.filesDir)) {
+            is ImportedSourceResult.Invalid -> {
+                onResult?.invoke(false, parsed.reason)
+                showStatus(parsed.reason)
+            }
+            is ImportedSourceResult.ReadyConfig -> {
+                saveAndTestCustomSource(parsed.config) { ok, testMsg ->
+                    val mergedMsg = "${parsed.summary} · $testMsg"
+                    onResult?.invoke(ok, mergedMsg)
+                    if (ok) {
+                        refreshPopularBatch(isInitialBoot = false)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 从手机文件选择器选中的 `.m3u` / `.m3u8` / `.json` / `.txt` 歌单文件一键导入全曲。
+     */
+    fun importSourceFromFileUri(
+        uri: Uri,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val currentCfg = uiState.value.preferences.customSourceConfig
+        when (val parsed = ClipboardSourceParser.importFromContentUri(app.applicationContext, uri, currentCfg)) {
+            is ImportedSourceResult.Invalid -> {
+                onResult?.invoke(false, parsed.reason)
+                showStatus(parsed.reason)
+            }
+            is ImportedSourceResult.ReadyConfig -> {
+                saveAndTestCustomSource(parsed.config) { ok, testMsg ->
+                    val mergedMsg = "${parsed.summary} · $testMsg"
+                    onResult?.invoke(ok, mergedMsg)
+                    if (ok) {
+                        refreshPopularBatch(isInitialBoot = false)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 首页顶部与抽屉一键切换「24h 连续华语流行广播（永不 30 秒切断）」与「点播模式」。
+     */
+    fun toggleContinuousRadioMode() {
+        val currentlyRadio = activeChannelFlow.value is FeedChannel.OnlineRadio ||
+            playerController.state.value.currentSong?.isLiveStream == true
+
+        if (currentlyRadio) {
+            refreshPopularBatch(isInitialBoot = false)
+        } else {
+            startContinuousRadioMode()
+        }
+    }
+
+    fun startContinuousRadioMode() {
+        val stations = curatedRadioStations
+        if (stations.isEmpty()) return
+        selectedTabFlow.value = RootTab.DISCOVER
+        activeChannelFlow.value = FeedChannel.OnlineRadio
+        if (isLoggedIn()) {
+            playerController.setQueue(songs = stations, startIndex = 0, autoPlay = true)
+            showStatus("已开启 24h 连续华语流行广播 · 全程完整歌曲不中断（上下滑切台）")
+        } else {
+            playerController.setQueue(songs = stations, startIndex = 0, autoPlay = false)
+            requireLoginForPlayback("登录后即可收听 24h 连续华语流行广播") {
+                playerController.setQueue(songs = stations, startIndex = 0, autoPlay = true)
+            }
+        }
+    }
+
+    fun setOnlyFullTracks(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setOnlyFullTracks(enabled)
+            refreshPopularBatch(isInitialBoot = false)
         }
     }
 

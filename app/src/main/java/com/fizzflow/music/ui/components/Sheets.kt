@@ -24,10 +24,15 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HeartBroken
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
@@ -54,12 +59,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fizzflow.music.data.local.DislikedSongEntity
+import com.fizzflow.music.data.source.ClipboardSourceParser
+import com.fizzflow.music.data.source.ImportedSourceResult
 import com.fizzflow.music.model.AudioEffectPreset
 import com.fizzflow.music.model.CustomSourceConfig
 import com.fizzflow.music.model.Playlist
@@ -770,8 +779,11 @@ fun CustomSourceConfigSheet(
     isBusy: Boolean,
     accentColor: Color,
     onSaveAndTest: (CustomSourceConfig, (Boolean, String) -> Unit) -> Unit,
+    onImportClipboardText: (String, (Boolean, String) -> Unit) -> Unit,
+    onPickPlaylistFile: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
     var enabled by remember(initial) { mutableStateOf(initial.enabled || !initial.isConfigured) }
     var sourceName by remember(initial) { mutableStateOf(initial.sourceName) }
     var playlistUrl by remember(initial) { mutableStateOf(initial.playlistUrl) }
@@ -798,11 +810,93 @@ fun CustomSourceConfigSheet(
                 color = FizzTextPrimary
             )
             Text(
-                text = "播放器与音源解耦：支持订阅在线 .m3u / .json 直链歌单，或填入带 {query} 的标准 JSON 搜索接口自动将 30s 副歌升级为完整全曲。",
+                text = "支持复制链接 / JSON 配置 / M3U 歌单正文后一键导入，或选择手机里的 .m3u / .json 歌单文件。",
                 color = FizzTextMuted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
             )
+
+            // 一键剪贴板识别 & 本地歌单文件导入快捷栏
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor.copy(alpha = 0.20f))
+                        .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .clickable(enabled = !isBusy) {
+                            val clipText = clipboardManager.getText()?.text.orEmpty()
+                            when (val parsed = ClipboardSourceParser.parseFromText(clipText, initial)) {
+                                is ImportedSourceResult.ReadyConfig -> {
+                                    enabled = true
+                                    sourceName = parsed.config.sourceName
+                                    if (!parsed.config.playlistUrl.startsWith("file:///memory")) {
+                                        playlistUrl = parsed.config.playlistUrl
+                                    }
+                                    searchTemplate = parsed.config.searchApiTemplate
+                                    onImportClipboardText(clipText) { ok, msg ->
+                                        feedback = ok to msg
+                                    }
+                                }
+                                is ImportedSourceResult.Invalid -> {
+                                    feedback = false to parsed.reason
+                                }
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("剪贴板一键导入", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x16FFFFFF))
+                        .border(1.dp, FizzGlassBorder, RoundedCornerShape(14.dp))
+                        .clickable(enabled = !isBusy, onClick = onPickPlaylistFile)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = FizzTextPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("选 .m3u/.json 文件", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (playlistUrl.isNotBlank() || searchTemplate.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val token = ClipboardSourceParser.exportToShareToken(
+                                CustomSourceConfig(
+                                    enabled = enabled,
+                                    sourceName = sourceName.ifBlank { "自定义音源" },
+                                    playlistUrl = playlistUrl,
+                                    searchApiTemplate = searchTemplate,
+                                    autoUpgradePreviewToFull = autoUpgrade
+                                )
+                            )
+                            clipboardManager.setText(AnnotatedString(token))
+                            feedback = true to "已复制当前音源 JSON 口令到剪贴板"
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = FizzTextMuted, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("复制当前音源配置口令（方便备份分享）", color = FizzTextMuted, fontSize = 11.sp)
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1004,6 +1098,234 @@ fun DislikedSongsSheet(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 「告别 30 秒 · 完整畅听中心」一站式抽屉：整合连续流行广播、剪贴板/文件一键导源、本地与网盘全曲优先模式。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FullListenUpgradeSheet(
+    onlyFullTracks: Boolean,
+    isRadioMode: Boolean,
+    localSongCount: Int,
+    customSongCount: Int,
+    cloudSongCount: Int,
+    accentColor: Color,
+    onStartContinuousRadio: () -> Unit,
+    onImportClipboardText: (String, (Boolean, String) -> Unit) -> Unit,
+    onPickPlaylistFile: () -> Unit,
+    onScanLocalMusic: () -> Unit,
+    onOpenWebDavConfig: () -> Unit,
+    onOpenCustomSourceConfig: () -> Unit,
+    onToggleOnlyFullTracks: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val clipboardManager = LocalClipboardManager.current
+    var importFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    val totalUserFullSongs = localSongCount + customSongCount + cloudSongCount
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0E141D),
+        contentColor = FizzTextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "告别 30 秒 · 完整畅听方案",
+                style = MaterialTheme.typography.titleMedium,
+                color = FizzTextPrimary
+            )
+            Text(
+                text = "主流商业歌曲的官方公开接口仅开放 30 秒试听。任选以下任一方式即可无缝畅听完整歌曲：",
+                color = FizzTextMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+
+            // 方案 1：一键开启 24h 连续华语流行广播
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accentColor.copy(alpha = 0.16f))
+                    .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .clickable {
+                        onStartContinuousRadio()
+                        onDismiss()
+                    }
+                    .padding(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Radio, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isRadioMode) "① 24h 连续华语流行广播（当前播放中）" else "① 立即切到「24h 连续华语流行广播」",
+                        color = FizzTextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "免下载、免找音源：直接连播音乐之声、AsiaFM 亚洲音乐台、891 高清音乐台等完整华语热歌，全程不断流。",
+                    color = FizzTextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            }
+
+            // 方案 2：剪贴板 / 本地文件一键导入音源与歌单
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0x14FFFFFF))
+                    .border(1.dp, FizzGlassBorder, RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "② 一键导入在线音源 / 歌单（MusicFree 模式）",
+                    color = FizzTextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Text(
+                    text = "复制 .m3u / .json 歌单链接、多行直链列表或带 {query} 的 JSON 接口地址，点下方一键导入并自动替换 30s 片段：",
+                    color = FizzTextMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val text = clipboardManager.getText()?.text.orEmpty()
+                            onImportClipboardText(text) { ok, msg ->
+                                importFeedback = ok to msg
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF041014)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("粘贴一键导入", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onPickPlaylistFile,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0x24FFFFFF), contentColor = FizzTextPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("选歌单文件", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text(
+                    text = "手动填写或编辑自定义音源接口 >",
+                    color = accentColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable {
+                        onDismiss()
+                        onOpenCustomSourceConfig()
+                    }
+                )
+                importFeedback?.let { (ok, msg) ->
+                    Text(
+                        text = msg,
+                        color = if (ok) accentColor else Color(0xFFFF6B81),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            // 方案 3：手机本地 MP3 合集 / WebDAV 网盘 + 一键隐藏 30 秒开关
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0x14FFFFFF))
+                    .border(1.dp, FizzGlassBorder, RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "③ 本地热歌包 / 网盘直连（当前已接入 $totalUserFullSongs 首全曲）",
+                    color = FizzTextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x1AFFFFFF))
+                            .clickable {
+                                onScanLocalMusic()
+                                onDismiss()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("扫描本地 MP3", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x1AFFFFFF))
+                            .clickable {
+                                onDismiss()
+                                onOpenWebDavConfig()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.CloudQueue, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("挂载 WebDAV 网盘", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("只播完整全曲（隐藏所有 30 秒试听）", color = FizzTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("开启后推荐流仅播放你的完整歌曲与内置全长曲目", color = FizzTextMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = onlyFullTracks,
+                        onCheckedChange = onToggleOnlyFullTracks,
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                    )
                 }
             }
         }

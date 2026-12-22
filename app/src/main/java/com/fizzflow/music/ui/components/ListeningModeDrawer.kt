@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightlightRound
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Whatshot
@@ -66,6 +67,7 @@ import com.fizzflow.music.ui.theme.FizzTextSecondary
 @Composable
 fun ListeningModeDrawerSheet(
     activeScene: ListeningScene,
+    isRadioMode: Boolean,
     greeting: String,
     isLoggedIn: Boolean,
     avatarPreset: AvatarPreset,
@@ -74,6 +76,8 @@ fun ListeningModeDrawerSheet(
     backgroundStyle: BackgroundStyle,
     accentColor: Color,
     onSelectScene: (ListeningScene) -> Unit,
+    onStartRadioMode: () -> Unit,
+    onOpenFullListenHub: () -> Unit,
     onOpenAvatarOrProfile: () -> Unit,
     onOpenLogin: () -> Unit
 ) {
@@ -146,12 +150,51 @@ fun ListeningModeDrawerSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 置顶免配置完整畅听快捷卡：24h 连续流行广播 & 一键导源中心
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isRadioMode) accentColor.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.14f))
+                    .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .clickable(onClick = onStartRadioMode)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Radio, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isRadioMode) "24h 连续华语流行广播 · 播放中" else "24h 连续华语流行广播（不中断）",
+                        color = FizzTextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "音乐之声 / 亚洲音乐台 / 891 高清台 · 告别 30 秒试听",
+                        color = FizzTextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                Text(
+                    text = "导源 >",
+                    color = accentColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable(onClick = onOpenFullListenHub)
+                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // 3 张主模式大卡片（选中的高亮白底黑字，极具辨识度）
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ListeningScene.primaryModes.forEach { mode ->
-                    val selected = mode == activeScene
+                    val selected = !isRadioMode && mode == activeScene
                     val cardBg = if (selected) Color(0xF7FFFFFF) else Color(0x1EFFFFFF)
                     val textColor = if (selected) Color(0xFF14171F) else FizzTextPrimary
 
@@ -208,7 +251,7 @@ fun ListeningModeDrawerSheet(
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         rowItems.forEach { scene ->
-                            val selected = scene == activeScene
+                            val selected = !isRadioMode && scene == activeScene
                             Column(
                                 modifier = Modifier
                                     .weight(1f)

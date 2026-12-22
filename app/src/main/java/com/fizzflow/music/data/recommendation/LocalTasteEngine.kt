@@ -105,6 +105,7 @@ object LocalTasteEngine {
         artistScores: Map<String, Int>,
         favoriteIds: Set<String>,
         smartRankingEnabled: Boolean,
+        onlyFullTracks: Boolean = false,
         avoidFirstId: String? = null,
         hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
         jitterRange: Int = 18,
@@ -112,9 +113,10 @@ object LocalTasteEngine {
     ): List<Song> {
         if (candidates.isEmpty()) return emptyList()
 
-        // 1. 过滤已标记「不感兴趣」的歌曲（同时匹配 ID 与跨音源标准歌名歌手键）
+        // 1. 过滤黑名单与（可选）30 秒试听片段
         val filtered = candidates.filterNot { song ->
-            dislikedIds.contains(song.id) ||
+            (onlyFullTracks && song.isPreviewClip) ||
+                dislikedIds.contains(song.id) ||
                 dislikedCanonicalKeys.contains(ChineseTextNormalizer.canonicalSongKey(song.title, song.artist))
         }
         if (filtered.isEmpty()) return emptyList()
@@ -125,20 +127,23 @@ object LocalTasteEngine {
             .distinctBy { ChineseTextNormalizer.canonicalSongKey(it.title, it.artist) }
 
         if (!smartRankingEnabled) {
-            val shuffled = deduplicated.shuffled(random).toMutableList()
-            avoidRepeatingFirst(shuffled, avoidFirstId)
-            return shuffled
+            // 即使关闭智能口味推荐，完整全曲依然排在 30 秒片段前面
+            val fullPart = deduplicated.filterNot { it.isPreviewClip }.shuffled(random)
+            val previewPart = deduplicated.filter { it.isPreviewClip }.shuffled(random)
+            val ordered = (fullPart + previewPart).toMutableList()
+            avoidRepeatingFirst(ordered, avoidFirstId)
+            return ordered
         }
 
         val mood = CommuteTimeMood.forHour(hourOfDay)
 
-        // 3. 综合评分排序
+        // 3. 综合评分排序（完整全曲默认 +28 分，确保本地/网盘/自定义全曲始终优先于 30 秒预览）
         val ranked = deduplicated
             .map { song ->
                 val artistKey = ChineseTextNormalizer.cleanCoreArtist(song.artist)
                 val artistBonus = (artistScores[artistKey] ?: 0).coerceIn(-16, 36)
                 val favBonus = if (favoriteIds.contains(song.id)) 8 else 0
-                val fullSongBonus = if (!song.isPreviewClip) 10 else 0
+                val fullSongBonus = if (!song.isPreviewClip) 28 else 0
                 val moodBonus = computeMoodScore(song, mood)
                 val jitter = if (jitterRange > 0) random.nextInt(jitterRange + 1) else 0
                 val totalScore = artistBonus + favBonus + fullSongBonus + moodBonus + jitter

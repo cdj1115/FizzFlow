@@ -83,15 +83,15 @@ class RadioMusicSource(private val context: Context) {
                 isLiveStream = true
             ),
             Song(
-                id = "radio_morning_fm",
-                title = "清晨音乐台",
-                artist = "华语流行与早安通勤节奏",
+                id = "radio_asiafm_classic",
+                title = "AsiaFM 亚洲经典音乐台",
+                artist = "华语金曲与年代热歌 24h 连续播",
                 album = "流行电台",
                 durationMs = 0L,
-                mediaUri = "https://lhttp.qingting.fm/live/4915/64k.mp3",
+                mediaUri = "https://live.xmcdn.com/live/765/64.m3u8",
                 artworkUri = globalCover,
                 folderName = "精选流行电台",
-                formatBadge = "LIVE MP3",
+                formatBadge = "LIVE HLS",
                 sourceType = SourceType.RADIO,
                 isLiveStream = true
             ),
@@ -109,15 +109,15 @@ class RadioMusicSource(private val context: Context) {
                 isLiveStream = true
             ),
             Song(
-                id = "radio_huaiji_music",
-                title = "怀集音乐之声",
-                artist = "华语 / 粤语流行金曲热播",
+                id = "radio_golden_mandopop",
+                title = "都市怀旧华语音乐台",
+                artist = "华语 / 粤语经典流行连播",
                 album = "流行电台",
                 durationMs = 0L,
-                mediaUri = "https://lhttp.qingting.fm/live/4804/64k.mp3",
+                mediaUri = "https://live.xmcdn.com/live/1065/64.m3u8",
                 artworkUri = cantoCover,
                 folderName = "精选流行电台",
-                formatBadge = "LIVE MP3",
+                formatBadge = "LIVE HLS",
                 sourceType = SourceType.RADIO,
                 isLiveStream = true
             ),

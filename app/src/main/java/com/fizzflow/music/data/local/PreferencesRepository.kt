@@ -41,6 +41,7 @@ class PreferencesRepository(private val context: Context) {
         val DYNAMIC_COVER_GLOW = booleanPreferencesKey("dynamic_cover_glow")
         val AUTO_SIMPLIFY_CHINESE = booleanPreferencesKey("auto_simplify_chinese")
         val SMART_TASTE_RECOMMEND = booleanPreferencesKey("smart_taste_recommend")
+        val ONLY_FULL_TRACKS = booleanPreferencesKey("only_full_tracks")
         val AUTO_RESUME = booleanPreferencesKey("auto_resume")
         val SHOW_DEMO_TRACKS = booleanPreferencesKey("show_demo_tracks")
         val MIN_DURATION_SEC = intPreferencesKey("min_duration_sec")
@@ -87,6 +88,7 @@ class PreferencesRepository(private val context: Context) {
             dynamicCoverGlow = prefs[Keys.DYNAMIC_COVER_GLOW] ?: true,
             autoSimplifyChinese = prefs[Keys.AUTO_SIMPLIFY_CHINESE] ?: true,
             smartTasteRecommend = prefs[Keys.SMART_TASTE_RECOMMEND] ?: true,
+            onlyFullTracks = prefs[Keys.ONLY_FULL_TRACKS] ?: false,
             autoResumeOnLaunch = prefs[Keys.AUTO_RESUME] ?: true,
             showDemoTracks = prefs[Keys.SHOW_DEMO_TRACKS] ?: true,
             minDurationSec = prefs[Keys.MIN_DURATION_SEC] ?: 30,
@@ -192,6 +194,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSmartTasteRecommend(enabled: Boolean) {
         context.userPrefsDataStore.edit { it[Keys.SMART_TASTE_RECOMMEND] = enabled }
+    }
+
+    suspend fun setOnlyFullTracks(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.ONLY_FULL_TRACKS] = enabled }
     }
 
     suspend fun setAutoResume(enabled: Boolean) {

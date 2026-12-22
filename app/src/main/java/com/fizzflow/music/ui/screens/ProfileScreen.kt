@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -87,7 +88,9 @@ fun ProfileScreen(
     onToggleDynamicGlow: (Boolean) -> Unit,
     onToggleSimplifyChinese: (Boolean) -> Unit,
     onToggleSmartTasteRecommend: (Boolean) -> Unit,
+    onToggleOnlyFullTracks: (Boolean) -> Unit,
     onOpenDislikedSongs: () -> Unit,
+    onOpenFullListenHub: () -> Unit,
     onToggleAutoResume: (Boolean) -> Unit,
     onToggleShowDemoTracks: (Boolean) -> Unit,
     onSelectMinDuration: (Int) -> Unit,
@@ -310,6 +313,14 @@ fun ProfileScreen(
                     onCheckedChange = onToggleSimplifyChinese
                 )
 
+                SwitchRow(
+                    title = "只播完整全曲（隐藏 30 秒试听）",
+                    subtitle = "自动过滤所有 30 秒试听片段，仅播放本地/网盘/自定义音源与开放完整曲目",
+                    checked = prefs.onlyFullTracks,
+                    accentColor = accentColor,
+                    onCheckedChange = onToggleOnlyFullTracks
+                )
+
                 HorizontalDivider(color = FizzGlassBorder, modifier = Modifier.padding(vertical = 6.dp))
 
                 Row(
@@ -342,6 +353,27 @@ fun ProfileScreen(
         // 3. 音源管理中心
         item {
             SectionCard(title = "在线与私人云音源中心", icon = Icons.Rounded.CloudQueue, accentColor = accentColor) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor.copy(alpha = 0.18f))
+                        .border(1.dp, accentColor.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenFullListenHub)
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Radio, contentDescription = null, tint = accentColor)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("告别 30 秒 · 完整畅听与一键导源中心", color = FizzTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("一键切 24h 连续流行广播 · 剪贴板粘贴导源 · 选歌单文件", color = FizzTextSecondary, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = accentColor)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
