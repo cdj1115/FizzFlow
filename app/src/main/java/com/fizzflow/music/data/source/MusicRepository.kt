@@ -1,10 +1,13 @@
 package com.fizzflow.music.data.source
 
+import com.fizzflow.music.data.local.ArtistAffinityEntity
+import com.fizzflow.music.data.local.DislikedSongEntity
 import com.fizzflow.music.data.local.FavoriteEntity
 import com.fizzflow.music.data.local.FizzFlowDao
 import com.fizzflow.music.data.local.PlaylistEntity
 import com.fizzflow.music.data.local.PlaylistSongCrossRef
 import com.fizzflow.music.data.local.RecentPlayEntity
+import com.fizzflow.music.data.recommendation.TasteSignalType
 import com.fizzflow.music.model.CustomSourceConfig
 import com.fizzflow.music.model.ListeningScene
 import com.fizzflow.music.model.Playlist
@@ -12,6 +15,7 @@ import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.SourceType
 import com.fizzflow.music.model.SubsonicConfig
 import com.fizzflow.music.model.WebDavConfig
+import com.fizzflow.music.util.ChineseTextNormalizer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -37,6 +41,10 @@ class MusicRepository(
 
     val recentSongIdsFlow: Flow<List<String>> = dao.observeRecentSongIds()
 
+    val dislikedSongsFlow: Flow<List<DislikedSongEntity>> = dao.observeDislikedSongs()
+
+    val artistAffinitiesFlow: Flow<List<ArtistAffinityEntity>> = dao.observeArtistAffinities()
+
     val playlistsFlow: Flow<List<Playlist>> = combine(
         dao.observePlaylists(),
         dao.observeAllPlaylistSongs()
@@ -60,8 +68,8 @@ class MusicRepository(
 
     fun loadOfflineFallbackSongs(): List<Song> = demoSource.loadSongsBlockingSafe()
 
-    suspend fun fetchFreshPopularBatch(): Result<List<Song>> =
-        hitPopSource.fetchFreshPopularBatch()
+    suspend fun fetchFreshPopularBatch(preferredArtists: List<String> = emptyList()): Result<List<Song>> =
+        hitPopSource.fetchFreshPopularBatch(preferredArtists)
 
     suspend fun fetchSceneSongs(scene: ListeningScene): Result<List<Song>> =
         hitPopSource.fetchByScene(scene)
@@ -160,6 +168,56 @@ class MusicRepository(
 
     suspend fun recordRecentPlay(songId: String) {
         dao.recordRecentPlay(RecentPlayEntity(songId = songId))
+    }
+
+    suspend fun dislikeSong(song: Song) {
+        val canonical = ChineseTextNormalizer.canonicalSongKey(song.title, song.artist)
+        dao.addDislikedSong(
+            DislikedSongEntity(
+                songId = song.id,
+                title = song.title,
+                artist = song.artist,
+                canonicalKey = canonical
+            )
+        )
+        dao.removeFavorite(song.id)
+        recordTasteSignal(song.artist, TasteSignalType.DISLIKE)
+    }
+
+    suspend fun restoreDislikedSong(entity: DislikedSongEntity) {
+        dao.removeDislikedSong(entity.songId)
+        recordTasteSignal(entity.artist, TasteSignalType.RESTORE_DISLIKE)
+    }
+
+    suspend fun clearAllDislikedSongs() {
+        dao.clearAllDislikedSongs()
+    }
+
+    suspend fun recordTasteSignal(rawArtist: String, signal: TasteSignalType) {
+        val cleanKey = ChineseTextNormalizer.cleanCoreArtist(rawArtist)
+        if (cleanKey.length < 2 || rawArtist.contains("未知") || rawArtist.contains("WebDAV")) return
+
+        val displayArtist = Regex("""(?i)\s+feat\.\s+.*$""").replace(rawArtist, "")
+            .substringBefore(" & ")
+            .substringBefore("/")
+            .trim()
+            .ifEmpty { rawArtist.trim() }
+
+        val existing = dao.getArtistAffinity(cleanKey)
+        val updatedScore = ((existing?.score ?: 0) + signal.artistDelta).coerceIn(-30, 120)
+        val updatedListen = (existing?.listenCount ?: 0) + if (signal == TasteSignalType.QUALIFIED_LISTEN || signal == TasteSignalType.LIKE) 1 else 0
+        val updatedSkip = (existing?.skipCount ?: 0) + if (signal == TasteSignalType.FAST_SKIP || signal == TasteSignalType.DISLIKE) 1 else 0
+
+        dao.upsertArtistAffinity(
+            ArtistAffinityEntity(
+                artistKey = cleanKey,
+                artistName = existing?.artistName?.ifBlank { displayArtist } ?: displayArtist,
+                score = updatedScore,
+                listenCount = updatedListen,
+                skipCount = updatedSkip,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
     }
 
     companion object {

@@ -114,6 +114,7 @@ fun LibraryScreen(
     var selectedSegment by remember { mutableStateOf(LibrarySegment.ONLINE_POP) }
     var searchQuery by remember { mutableStateOf("") }
     var expandedPlaylistId by remember { mutableStateOf<Long?>(null) }
+    val simplifyChinese = state.preferences.autoSimplifyChinese
 
     val filteredLocalSongs = remember(state.visibleSongs, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -348,6 +349,7 @@ fun LibraryScreen(
                         items(state.popSearchResults, key = { it.id }) { song ->
                             SongListRow(
                                 song = song,
+                                simplifyChinese = simplifyChinese,
                                 isPlayingThis = state.playback.currentSong?.id == song.id,
                                 isFavorite = state.favoriteIds.contains(song.id),
                                 accentColor = accentColor,
@@ -436,6 +438,7 @@ fun LibraryScreen(
                         items(filteredCloudSongs, key = { it.id }) { song ->
                             SongListRow(
                                 song = song,
+                                simplifyChinese = simplifyChinese,
                                 isPlayingThis = state.playback.currentSong?.id == song.id,
                                 isFavorite = state.favoriteIds.contains(song.id),
                                 accentColor = accentColor,
@@ -484,6 +487,7 @@ fun LibraryScreen(
                         items(filteredLocalSongs, key = { it.id }) { song ->
                             SongListRow(
                                 song = song,
+                                simplifyChinese = simplifyChinese,
                                 isPlayingThis = state.playback.currentSong?.id == song.id,
                                 isFavorite = state.favoriteIds.contains(song.id),
                                 accentColor = accentColor,
@@ -608,8 +612,8 @@ fun LibraryScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(song.title, color = FizzTextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(song.artist, color = FizzTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(song.displayTitle(simplifyChinese), color = FizzTextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(song.displayArtist(simplifyChinese), color = FizzTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             IconButton(
                                                 onClick = { onRemoveFromPlaylist(pl.id, song.id) },
@@ -632,6 +636,7 @@ fun LibraryScreen(
                         items(state.recentSongs, key = { "recent_${it.id}" }) { song ->
                             SongListRow(
                                 song = song,
+                                simplifyChinese = simplifyChinese,
                                 isPlayingThis = state.playback.currentSong?.id == song.id,
                                 isFavorite = state.favoriteIds.contains(song.id),
                                 accentColor = accentColor,
@@ -714,7 +719,8 @@ private fun SongListRow(
     accentColor: Color,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onAddToPlaylist: () -> Unit
+    onAddToPlaylist: () -> Unit,
+    simplifyChinese: Boolean = true
 ) {
     Row(
         modifier = Modifier
@@ -749,7 +755,7 @@ private fun SongListRow(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 Text(
-                    text = song.title,
+                    text = song.displayTitle(simplifyChinese),
                     color = if (isPlayingThis) accentColor else FizzTextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
@@ -758,10 +764,11 @@ private fun SongListRow(
                 )
             }
             Spacer(modifier = Modifier.height(2.dp))
+            val displayArtist = song.displayArtist(simplifyChinese)
             val metaLine = if (song.durationMs > 0L) {
-                "${song.artist} · ${song.formatBadge} · ${formatDuration(song.durationMs)}"
+                "$displayArtist · ${song.formatBadge} · ${formatDuration(song.durationMs)}"
             } else {
-                "${song.artist} · ${song.formatBadge}"
+                "$displayArtist · ${song.formatBadge}"
             }
             Text(
                 text = metaLine,

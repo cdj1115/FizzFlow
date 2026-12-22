@@ -30,8 +30,10 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fizzflow.music.data.recommendation.CommuteTimeMood
 import com.fizzflow.music.model.BackgroundStyle
 import com.fizzflow.music.model.ThemePreset
 import com.fizzflow.music.ui.FizzFlowUiState
@@ -82,6 +85,9 @@ fun ProfileScreen(
     onSelectBackgroundStyle: (BackgroundStyle) -> Unit,
     onSelectThemePreset: (ThemePreset) -> Unit,
     onToggleDynamicGlow: (Boolean) -> Unit,
+    onToggleSimplifyChinese: (Boolean) -> Unit,
+    onToggleSmartTasteRecommend: (Boolean) -> Unit,
+    onOpenDislikedSongs: () -> Unit,
     onToggleAutoResume: (Boolean) -> Unit,
     onToggleShowDemoTracks: (Boolean) -> Unit,
     onSelectMinDuration: (Int) -> Unit,
@@ -255,7 +261,85 @@ fun ProfileScreen(
             }
         }
 
-        // 2. 音源管理中心
+        // 2. 本地智能口味学习与歌词阅读偏好（零隐私上传）
+        item {
+            val currentMood = remember { CommuteTimeMood.forHour() }
+            SectionCard(title = "本地口味学习与歌词偏好", icon = Icons.Rounded.Psychology, accentColor = accentColor) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor.copy(alpha = 0.12f))
+                        .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "当前通勤声场：${currentMood.title}",
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = if (state.topFavoredArtists.isNotEmpty()) {
+                            "已根据你的完播与红心识别偏爱：${state.topFavoredArtists.joinToString(" · ")}"
+                        } else {
+                            "${currentMood.subtitle} · 完播与红心将自动在本地优化推荐排序"
+                        },
+                        color = FizzTextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                SwitchRow(
+                    title = "智能口味与时段推荐",
+                    subtitle = "纯本地统计完播、红心与 3 秒秒切，不上传任何个人隐私",
+                    checked = prefs.smartTasteRecommend,
+                    accentColor = accentColor,
+                    onCheckedChange = onToggleSmartTasteRecommend
+                )
+
+                SwitchRow(
+                    title = "歌词与歌名自动繁转简",
+                    subtitle = "自动把港台榜单与在线词库的繁体字转为简体中文（歌词页也可实时切换）",
+                    checked = prefs.autoSimplifyChinese,
+                    accentColor = accentColor,
+                    onCheckedChange = onToggleSimplifyChinese
+                )
+
+                HorizontalDivider(color = FizzGlassBorder, modifier = Modifier.padding(vertical = 6.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenDislikedSongs)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.HeartBroken, contentDescription = null, tint = FizzTextSecondary, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("不感兴趣黑名单", color = FizzTextPrimary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                        Text(
+                            text = if (state.dislikedSongs.isEmpty()) {
+                                "当前未屏蔽任何歌曲"
+                            } else {
+                                "已屏蔽 ${state.dislikedSongs.size} 首歌曲 · 点击查看或恢复推荐"
+                            },
+                            color = if (state.dislikedSongs.isNotEmpty()) accentColor else FizzTextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = FizzTextMuted)
+                }
+            }
+        }
+
+        // 3. 音源管理中心
         item {
             SectionCard(title = "在线与私人云音源中心", icon = Icons.Rounded.CloudQueue, accentColor = accentColor) {
                 Row(

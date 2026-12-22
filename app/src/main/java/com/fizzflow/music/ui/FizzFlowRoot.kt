@@ -43,6 +43,7 @@ import com.fizzflow.music.ui.components.AmbientFlowBackground
 import com.fizzflow.music.ui.components.AudioEffectSheet
 import com.fizzflow.music.ui.components.AvatarPickerSheet
 import com.fizzflow.music.ui.components.CustomSourceConfigSheet
+import com.fizzflow.music.ui.components.DislikedSongsSheet
 import com.fizzflow.music.ui.components.FizzBottomBarContainer
 import com.fizzflow.music.ui.components.FolderFilterSheet
 import com.fizzflow.music.ui.components.ListeningModeDrawerSheet
@@ -99,6 +100,7 @@ fun FizzFlowRoot(
     var showAvatarPickerSheet by remember { mutableStateOf(false) }
     var showAudioEffectSheet by remember { mutableStateOf(false) }
     var showLyricsSearchSheet by remember { mutableStateOf(false) }
+    var showDislikedSongsSheet by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -188,6 +190,8 @@ fun FizzFlowRoot(
                         onCycleRepeatMode = viewModel::cycleRepeatMode,
                         onToggleFavorite = viewModel::toggleFavorite,
                         onDoubleTapLike = viewModel::doubleTapLike,
+                        onDislikeSong = viewModel::dislikeSong,
+                        onToggleSimplifyChinese = viewModel::toggleSimplifyChinese,
                         onOpenQueue = { showQueueSheet = true },
                         onOpenAddToPlaylist = { songToAddToPlaylist = it },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
@@ -240,6 +244,9 @@ fun FizzFlowRoot(
                         onSelectBackgroundStyle = viewModel::setBackgroundStyle,
                         onSelectThemePreset = viewModel::setThemePreset,
                         onToggleDynamicGlow = viewModel::setDynamicCoverGlow,
+                        onToggleSimplifyChinese = viewModel::setAutoSimplifyChinese,
+                        onToggleSmartTasteRecommend = viewModel::setSmartTasteRecommend,
+                        onOpenDislikedSongs = { showDislikedSongsSheet = true },
                         onToggleAutoResume = viewModel::setAutoResume,
                         onToggleShowDemoTracks = viewModel::setShowDemoTracks,
                         onSelectMinDuration = viewModel::setMinDurationSec,
@@ -317,6 +324,7 @@ fun FizzFlowRoot(
                 queue = state.playback.queue,
                 currentIndex = state.playback.currentIndex,
                 accentColor = activeAccent,
+                simplifyChinese = prefs.autoSimplifyChinese,
                 onSelectIndex = { idx -> viewModel.selectTrackAt(idx, autoPlay = true) },
                 onDismiss = { showQueueSheet = false }
             )
@@ -441,10 +449,22 @@ fun FizzFlowRoot(
                 initialQuery = viewModel.defaultLyricsSearchQuery(),
                 results = state.lyricsSearchResults,
                 isSearching = state.isSearchingLyrics,
+                simplifyChinese = prefs.autoSimplifyChinese,
                 accentColor = activeAccent,
                 onSearch = viewModel::searchOnlineLyrics,
                 onSelectCandidate = viewModel::bindLyricsToCurrentSong,
                 onDismiss = { showLyricsSearchSheet = false }
+            )
+        }
+
+        if (showDislikedSongsSheet) {
+            DislikedSongsSheet(
+                dislikedSongs = state.dislikedSongs,
+                simplifyChinese = prefs.autoSimplifyChinese,
+                accentColor = activeAccent,
+                onRestoreSong = viewModel::restoreDislikedSong,
+                onClearAll = viewModel::clearAllDislikedSongs,
+                onDismiss = { showDislikedSongsSheet = false }
             )
         }
     }

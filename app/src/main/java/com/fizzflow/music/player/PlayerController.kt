@@ -289,6 +289,67 @@ class PlayerController(
         }
     }
 
+    /**
+     * 将用户标记「不感兴趣」的曲目从当前播放队列即时移除，并无缝切到下一首。
+     */
+    fun removeTrackAt(index: Int) {
+        val snap = _state.value
+        if (index !in snap.queue.indices) return
+        val ctrl = controller
+
+        if (snap.queue.size <= 1) {
+            ctrl?.clearMediaItems()
+            _state.update {
+                it.copy(
+                    queue = emptyList(),
+                    currentIndex = 0,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    isPlaying = false,
+                    isBuffering = false,
+                    liveNowPlayingTitle = null,
+                    queueVersion = it.queueVersion + 1
+                )
+            }
+            return
+        }
+
+        val newQueue = snap.queue.toMutableList().apply { removeAt(index) }
+        val wasCurrent = index == snap.currentIndex
+        val newCurrentIndex = when {
+            index < snap.currentIndex -> (snap.currentIndex - 1).coerceAtLeast(0)
+            else -> snap.currentIndex.coerceIn(0, newQueue.lastIndex)
+        }
+        val nextSong = newQueue[newCurrentIndex]
+
+        if (ctrl != null && index < ctrl.mediaItemCount) {
+            val shouldContinuePlay = ctrl.isPlaying || ctrl.playWhenReady
+            ctrl.removeMediaItem(index)
+            if (wasCurrent && ctrl.mediaItemCount > 0) {
+                ctrl.seekTo(newCurrentIndex.coerceIn(0, ctrl.mediaItemCount - 1), 0L)
+                ctrl.prepare()
+                if (shouldContinuePlay) {
+                    ctrl.play()
+                }
+            }
+        }
+
+        _state.update {
+            it.copy(
+                queue = newQueue,
+                currentIndex = newCurrentIndex,
+                positionMs = if (wasCurrent) 0L else it.positionMs,
+                durationMs = if (wasCurrent) nextSong.durationMs else it.durationMs,
+                liveNowPlayingTitle = if (wasCurrent) null else it.liveNowPlayingTitle,
+                queueVersion = it.queueVersion + 1
+            )
+        }
+
+        if (wasCurrent) {
+            onSongChanged(nextSong)
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         val ctrl = controller ?: return
         if (_state.value.currentSong?.isLiveStream == true) return

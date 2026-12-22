@@ -67,6 +67,7 @@ import com.fizzflow.music.ui.theme.FizzGlassBorder
 import com.fizzflow.music.ui.theme.FizzTextMuted
 import com.fizzflow.music.ui.theme.FizzTextPrimary
 import com.fizzflow.music.ui.theme.FizzTextSecondary
+import com.fizzflow.music.util.ChineseTextNormalizer
 
 /**
  * 旗舰级柔光渐隐滚动歌词视图：
@@ -80,8 +81,10 @@ fun LyricsView(
     lyricsSourceLabel: String?,
     isLoadingLyrics: Boolean,
     positionMs: Long,
+    simplifyChinese: Boolean,
     accentColor: Color,
     onSeekTo: (Long) -> Unit,
+    onToggleSimplifyChinese: () -> Unit,
     onOpenLyricsSearch: () -> Unit,
     onExitLyrics: () -> Unit,
     modifier: Modifier = Modifier
@@ -153,100 +156,131 @@ fun LyricsView(
                 }
                 val listState = rememberLazyListState()
 
-                LaunchedEffect(activeIndex) {
+                // 全曲同步模式按时间轴滚动；30 秒精华副歌模式首次展开自动定位到中段副歌区
+                LaunchedEffect(activeIndex, lyrics) {
                     if (activeIndex >= 0) {
                         val target = (activeIndex - 2).coerceAtLeast(0)
                         listState.animateScrollToItem(target)
+                    } else if (lyrics.size >= 6 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+                        val chorusTarget = (lyrics.size / 3 - 1).coerceAtLeast(0)
+                        listState.scrollToItem(chorusTarget)
                     }
                 }
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.14f to Color.Black,
-                                    0.84f to Color.Black,
-                                    1.0f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        },
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 72.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                // 纵向分层布局：歌词滚动区独占上方 weight(1f)，底部工具胶囊独立占位，彻底消除文字与胶囊重叠
+                Column(
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    itemsIndexed(lyrics) { index, line ->
-                        val isActive = index == activeIndex
-                        val scale by animateFloatAsState(
-                            targetValue = if (isActive) 1.07f else 0.96f,
-                            animationSpec = tween(240),
-                            label = "lyricScale"
-                        )
-                        val color by animateColorAsState(
-                            targetValue = when {
-                                isActive -> FizzTextPrimary
-                                !line.isTimed -> FizzTextSecondary
-                                else -> Color.White.copy(alpha = 0.40f)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.12f to Color.Black,
+                                        0.87f to Color.Black,
+                                        1.0f to Color.Transparent
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
                             },
-                            animationSpec = tween(260),
-                            label = "lyricColor"
-                        )
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 54.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        itemsIndexed(lyrics) { index, line ->
+                            val isActive = index == activeIndex
+                            val scale by animateFloatAsState(
+                                targetValue = if (isActive) 1.07f else 0.96f,
+                                animationSpec = tween(240),
+                                label = "lyricScale"
+                            )
+                            val color by animateColorAsState(
+                                targetValue = when {
+                                    isActive -> FizzTextPrimary
+                                    !line.isTimed -> FizzTextPrimary.copy(alpha = 0.78f)
+                                    else -> Color.White.copy(alpha = 0.40f)
+                                },
+                                animationSpec = tween(260),
+                                label = "lyricColor"
+                            )
+                            val renderedText = remember(line.text, simplifyChinese) {
+                                ChineseTextNormalizer.normalizeIfEnabled(line.text, simplifyChinese)
+                            }
 
-                        Text(
-                            text = line.text,
-                            color = color,
-                            fontSize = if (isActive) 21.sp else 16.sp,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                            lineHeight = if (isActive) 31.sp else 24.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
-                                .clickable {
-                                    if (line.isTimed) {
-                                        onSeekTo(line.timeMs)
-                                    } else {
-                                        onExitLyrics()
+                            Text(
+                                text = renderedText,
+                                color = color,
+                                fontSize = if (isActive) 21.sp else 16.sp,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                lineHeight = if (isActive) 31.sp else 24.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
                                     }
-                                }
-                                .padding(vertical = 2.dp)
+                                    .clickable {
+                                        if (line.isTimed) {
+                                            onSeekTo(line.timeMs)
+                                        } else {
+                                            onExitLyrics()
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // 底部独立操作胶囊：歌词来源 + 实时「简体/原繁」切换 + 「换歌词」
+                    Row(
+                        modifier = Modifier
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xBD0A0F18))
+                            .border(1.dp, FizzGlassBorder, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = lyricsSourceLabel ?: "歌词",
+                            color = FizzTextMuted,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "  ·  ",
+                            color = FizzTextMuted.copy(alpha = 0.6f),
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = if (simplifyChinese) "简体" else "原繁",
+                            color = accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable(onClick = onToggleSimplifyChinese)
+                        )
+                        Text(
+                            text = "  ·  ",
+                            color = FizzTextMuted.copy(alpha = 0.6f),
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "换歌词",
+                            color = accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable(onClick = onOpenLyricsSearch)
                         )
                     }
-                }
-
-                // 底部轻盈歌词来源与「换词」入口
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0x9A0A0F18))
-                        .border(1.dp, FizzGlassBorder, RoundedCornerShape(16.dp))
-                        .clickable(onClick = onOpenLyricsSearch)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = lyricsSourceLabel ?: "歌词",
-                        color = FizzTextMuted,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "换歌词",
-                        color = accentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
             }
         }
@@ -262,6 +296,7 @@ fun LyricsSearchSheet(
     initialQuery: String,
     results: List<OnlineLyricCandidate>,
     isSearching: Boolean,
+    simplifyChinese: Boolean = true,
     accentColor: Color,
     onSearch: (String) -> Unit,
     onSelectCandidate: (OnlineLyricCandidate) -> Unit,
@@ -357,7 +392,7 @@ fun LyricsSearchSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = item.trackName,
+                                        text = ChineseTextNormalizer.normalizeIfEnabled(item.trackName, simplifyChinese),
                                         color = FizzTextPrimary,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -381,7 +416,7 @@ fun LyricsSearchSheet(
                                 }
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = "${item.artistName} · ${formatDuration(item.durationSec * 1000L)}",
+                                    text = "${ChineseTextNormalizer.normalizeIfEnabled(item.artistName, simplifyChinese)} · ${formatDuration(item.durationSec * 1000L)}",
                                     color = FizzTextMuted,
                                     fontSize = 12.sp,
                                     maxLines = 1,

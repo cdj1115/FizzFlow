@@ -39,6 +39,8 @@ class PreferencesRepository(private val context: Context) {
         val BACKGROUND_STYLE = stringPreferencesKey("background_style")
         val AUDIO_EFFECT = stringPreferencesKey("audio_effect")
         val DYNAMIC_COVER_GLOW = booleanPreferencesKey("dynamic_cover_glow")
+        val AUTO_SIMPLIFY_CHINESE = booleanPreferencesKey("auto_simplify_chinese")
+        val SMART_TASTE_RECOMMEND = booleanPreferencesKey("smart_taste_recommend")
         val AUTO_RESUME = booleanPreferencesKey("auto_resume")
         val SHOW_DEMO_TRACKS = booleanPreferencesKey("show_demo_tracks")
         val MIN_DURATION_SEC = intPreferencesKey("min_duration_sec")
@@ -83,6 +85,8 @@ class PreferencesRepository(private val context: Context) {
             backgroundStyle = BackgroundStyle.fromId(prefs[Keys.BACKGROUND_STYLE]),
             audioEffectPreset = AudioEffectPreset.fromId(prefs[Keys.AUDIO_EFFECT]),
             dynamicCoverGlow = prefs[Keys.DYNAMIC_COVER_GLOW] ?: true,
+            autoSimplifyChinese = prefs[Keys.AUTO_SIMPLIFY_CHINESE] ?: true,
+            smartTasteRecommend = prefs[Keys.SMART_TASTE_RECOMMEND] ?: true,
             autoResumeOnLaunch = prefs[Keys.AUTO_RESUME] ?: true,
             showDemoTracks = prefs[Keys.SHOW_DEMO_TRACKS] ?: true,
             minDurationSec = prefs[Keys.MIN_DURATION_SEC] ?: 30,
@@ -180,6 +184,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDynamicCoverGlow(enabled: Boolean) {
         context.userPrefsDataStore.edit { it[Keys.DYNAMIC_COVER_GLOW] = enabled }
+    }
+
+    suspend fun setAutoSimplifyChinese(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.AUTO_SIMPLIFY_CHINESE] = enabled }
+    }
+
+    suspend fun setSmartTasteRecommend(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.SMART_TASTE_RECOMMEND] = enabled }
     }
 
     suspend fun setAutoResume(enabled: Boolean) {

@@ -185,6 +185,8 @@ data class UserPreferences(
     val backgroundStyle: BackgroundStyle = BackgroundStyle.AURORA_DARK,
     val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.PURE,
     val dynamicCoverGlow: Boolean = true,
+    val autoSimplifyChinese: Boolean = true,
+    val smartTasteRecommend: Boolean = true,
     val autoResumeOnLaunch: Boolean = true,
     val showDemoTracks: Boolean = true,
     val minDurationSec: Int = 30,

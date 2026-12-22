@@ -41,8 +41,8 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Repeat
@@ -94,6 +94,7 @@ import com.fizzflow.music.ui.theme.FizzLikePink
 import com.fizzflow.music.ui.theme.FizzTextMuted
 import com.fizzflow.music.ui.theme.FizzTextPrimary
 import com.fizzflow.music.ui.theme.FizzTextSecondary
+import com.fizzflow.music.util.ChineseTextNormalizer
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.random.Random
 
@@ -115,6 +116,8 @@ fun DiscoverFeedScreen(
     onCycleRepeatMode: () -> Unit,
     onToggleFavorite: (String) -> Unit,
     onDoubleTapLike: (String) -> Unit,
+    onDislikeSong: (Song) -> Unit,
+    onToggleSimplifyChinese: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenAddToPlaylist: (Song) -> Unit,
     onOpenSleepTimer: () -> Unit,
@@ -190,11 +193,13 @@ fun DiscoverFeedScreen(
                     lyricsSourceLabel = if (isCurrentPage) state.currentLyricsSource else null,
                     isLoadingLyrics = isCurrentPage && state.isLoadingLyrics,
                     audioEffectPreset = state.preferences.audioEffectPreset,
+                    simplifyChinese = state.preferences.autoSimplifyChinese,
                     isFavorite = isFavorite,
                     showLyricsMode = showLyricsMode,
                     repeatMode = state.preferences.repeatMode,
                     accentColor = accentColor,
                     onToggleLyricsMode = { showLyricsMode = !showLyricsMode },
+                    onToggleSimplifyChinese = onToggleSimplifyChinese,
                     onDoubleTapAt = { tapOffset ->
                         heartBursts.add(
                             HeartBurst(
@@ -209,6 +214,7 @@ fun DiscoverFeedScreen(
                     onSeekTo = onSeekTo,
                     onCycleRepeatMode = onCycleRepeatMode,
                     onToggleFavorite = { onToggleFavorite(song.id) },
+                    onDislikeSong = { onDislikeSong(song) },
                     onOpenQueue = onOpenQueue,
                     onOpenAddToPlaylist = { onOpenAddToPlaylist(song) },
                     onOpenAudioEffect = onOpenAudioEffect,
@@ -389,16 +395,19 @@ private fun DiscoverSongPage(
     lyricsSourceLabel: String?,
     isLoadingLyrics: Boolean,
     audioEffectPreset: AudioEffectPreset,
+    simplifyChinese: Boolean,
     isFavorite: Boolean,
     showLyricsMode: Boolean,
     repeatMode: PlaybackRepeatMode,
     accentColor: Color,
     onToggleLyricsMode: () -> Unit,
+    onToggleSimplifyChinese: () -> Unit,
     onDoubleTapAt: (androidx.compose.ui.geometry.Offset) -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onCycleRepeatMode: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onDislikeSong: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenAddToPlaylist: () -> Unit,
     onOpenAudioEffect: () -> Unit,
@@ -445,8 +454,10 @@ private fun DiscoverSongPage(
             val chorusStart = (lyrics.size / 3).coerceAtLeast(0)
             (chorusStart + (displayPositionMs / 4000L).toInt()).coerceIn(0, (lyrics.size - 1).coerceAtLeast(0))
         }
-        floatingLine1 = lyrics.getOrNull(idx)?.text.orEmpty()
-        floatingLine2 = lyrics.getOrNull(idx + 1)?.text ?: "轻点查看全曲完整歌词"
+        floatingLine1 = ChineseTextNormalizer.normalizeIfEnabled(lyrics.getOrNull(idx)?.text.orEmpty(), simplifyChinese)
+        floatingLine2 = lyrics.getOrNull(idx + 1)?.text
+            ?.let { ChineseTextNormalizer.normalizeIfEnabled(it, simplifyChinese) }
+            ?: "轻点查看全曲完整歌词"
     } else {
         floatingLine1 = "暂未自动匹配歌词 · 轻点在线搜词"
         floatingLine2 = "支持永久缓存同步歌词 · 双击红心收藏"
@@ -483,8 +494,10 @@ private fun DiscoverSongPage(
                         lyricsSourceLabel = lyricsSourceLabel,
                         isLoadingLyrics = isLoadingLyrics,
                         positionMs = displayPositionMs,
+                        simplifyChinese = simplifyChinese,
                         accentColor = accentColor,
                         onSeekTo = onSeekTo,
+                        onToggleSimplifyChinese = onToggleSimplifyChinese,
                         onOpenLyricsSearch = onOpenLyricsSearch,
                         onExitLyrics = onToggleLyricsMode
                     )
@@ -585,7 +598,7 @@ private fun DiscoverSongPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = song.title,
+                    text = song.displayTitle(simplifyChinese),
                     style = MaterialTheme.typography.headlineMedium,
                     color = FizzTextPrimary,
                     maxLines = 1,
@@ -609,7 +622,7 @@ private fun DiscoverSongPage(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = song.artist,
+                text = song.displayArtist(simplifyChinese),
                 color = FizzTextSecondary,
                 fontSize = 14.sp,
                 maxLines = 1,
@@ -625,7 +638,7 @@ private fun DiscoverSongPage(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -635,6 +648,14 @@ private fun DiscoverSongPage(
                         modifier = Modifier
                             .size(27.dp)
                             .clickable(onClick = onToggleFavorite)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.HeartBroken,
+                        contentDescription = "不感兴趣，减少推荐",
+                        tint = FizzTextPrimary.copy(alpha = 0.78f),
+                        modifier = Modifier
+                            .size(25.dp)
+                            .clickable(onClick = onDislikeSong)
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,

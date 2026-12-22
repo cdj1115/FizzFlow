@@ -5,6 +5,7 @@ import com.fizzflow.music.data.local.LyricsCacheEntity
 import com.fizzflow.music.model.LrcParser
 import com.fizzflow.music.model.LyricLine
 import com.fizzflow.music.model.Song
+import com.fizzflow.music.util.ChineseTextNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -273,7 +274,9 @@ class LyricsRepository(private val dao: FizzFlowDao) {
         }
 
         private fun normalizeKey(text: String): String =
-            text.lowercase().replace(Regex("""[\s\p{Punct}·，。！？《》【】（）]"""), "")
+            ChineseTextNormalizer.toSimplified(text)
+                .lowercase()
+                .replace(Regex("""[\s\p{Punct}·，。！？《》【】（）]"""), "")
 
         private fun parseLrclibJson(jsonText: String): List<OnlineLyricCandidate> {
             if (jsonText.isBlank()) return emptyList()

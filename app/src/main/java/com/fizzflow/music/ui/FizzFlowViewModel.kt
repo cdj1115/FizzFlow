@@ -4,8 +4,12 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fizzflow.music.FizzFlowApp
+import com.fizzflow.music.data.local.ArtistAffinityEntity
+import com.fizzflow.music.data.local.DislikedSongEntity
 import com.fizzflow.music.data.lyrics.LyricsRepository
 import com.fizzflow.music.data.lyrics.OnlineLyricCandidate
+import com.fizzflow.music.data.recommendation.LocalTasteEngine
+import com.fizzflow.music.data.recommendation.TasteSignalType
 import com.fizzflow.music.data.source.AudiusPopMusicSource
 import com.fizzflow.music.data.source.MusicRepository
 import com.fizzflow.music.data.source.PopCategoryTag
@@ -31,6 +35,7 @@ import com.fizzflow.music.player.PlaybackSnapshot
 import com.fizzflow.music.player.PlayerController
 import com.fizzflow.music.player.StreamAuthRegistry
 import com.fizzflow.music.ui.components.savePickedAvatarToInternal
+import com.fizzflow.music.util.ChineseTextNormalizer
 import android.net.Uri
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -73,6 +78,8 @@ data class FizzFlowUiState(
     val localSongCount: Int = 0,
     val localFolderCounts: List<Pair<String, Int>> = emptyList(),
     val favoriteIds: Set<String> = emptySet(),
+    val dislikedSongs: List<DislikedSongEntity> = emptyList(),
+    val topFavoredArtists: List<String> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val recentSongs: List<Song> = emptyList(),
     val activeChannel: FeedChannel = FeedChannel.PopSongs,
@@ -145,9 +152,16 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private var lastCountedSongId: String? = null
     private var hasInitializedQueue = false
 
+    // 本地无感收听行为追踪（用于自动识别「有效完播」与「3秒秒切」）
+    private var trackingSong: Song? = null
+    private var trackingStartedAtMs: Long = 0L
+    private var trackingMaxPositionMs: Long = 0L
+    private var trackingWasPlaying: Boolean = false
+
     private val playerController = PlayerController(
         context = application.applicationContext,
         onSongChanged = { song ->
+            evaluateAndRecordPreviousTrackBehavior(nextSong = song)
             viewModelScope.launch {
                 musicRepo.recordRecentPlay(song.id)
                 if (lastCountedSongId != song.id) {
@@ -221,6 +235,20 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         CloudBundle(customPl + dav + sub, dav.size, sub.size, customPl.size, syncing)
     }
 
+    private val tasteSnapshotFlow = combine(
+        musicRepo.dislikedSongsFlow,
+        musicRepo.artistAffinitiesFlow,
+        prefsRepo.preferencesFlow.map { it.autoSimplifyChinese }.distinctUntilChanged()
+    ) { disliked, affinities, simplify ->
+        TasteSnapshot(
+            dislikedSongs = disliked,
+            dislikedIds = disliked.map { it.songId }.toSet(),
+            dislikedCanonicalKeys = disliked.map { it.canonicalKey }.toSet(),
+            artistScoreMap = affinities.associate { it.artistKey to it.score },
+            topFavoredArtists = LocalTasteEngine.extractTopFavoredArtists(affinities, limit = 4, simplifyChinese = simplify)
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, TasteSnapshot())
+
     private val libraryBundleFlow = combine(
         visibleSongsFlow,
         rawLocalSongsFlow,
@@ -246,11 +274,11 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private val metaBundleFlow = combine(
         selectedTabFlow,
         activeChannelFlow,
-        currentLyricsFlow,
+        tasteSnapshotFlow,
         hasPermissionFlow,
         isScanningFlow
-    ) { tab, channel, lyrics, perm, scanning ->
-        MetaBundle(tab, channel, lyrics, perm, scanning)
+    ) { tab, channel, taste, perm, scanning ->
+        MetaBundle(tab, channel, taste, perm, scanning)
     }
 
     private val lyricsBundleFlow = combine(
@@ -311,6 +339,8 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             localSongCount = lib.localSongCount,
             localFolderCounts = lib.localFolderCounts,
             favoriteIds = lib.favoriteIds,
+            dislikedSongs = meta.taste.dislikedSongs,
+            topFavoredArtists = meta.taste.topFavoredArtists,
             playlists = lib.playlists,
             recentSongs = lib.recentSongs,
             activeChannel = meta.channel,
@@ -380,6 +410,29 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
         }
 
+        // 实时跟踪当前歌曲播放进度峰值，用于切歌时无感判断「有效完播」或「3秒秒切」
+        viewModelScope.launch {
+            playerController.state.collect { snap ->
+                val cur = snap.currentSong ?: return@collect
+                if (trackingSong?.id != cur.id) {
+                    trackingSong = cur
+                    trackingStartedAtMs = if (snap.isPlaying) System.currentTimeMillis() else 0L
+                    trackingMaxPositionMs = snap.positionMs
+                    trackingWasPlaying = snap.isPlaying
+                } else {
+                    if (snap.isPlaying && !trackingWasPlaying) {
+                        trackingWasPlaying = true
+                        if (trackingStartedAtMs == 0L) {
+                            trackingStartedAtMs = System.currentTimeMillis()
+                        }
+                    }
+                    if (snap.positionMs > trackingMaxPositionMs) {
+                        trackingMaxPositionMs = snap.positionMs
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             prefsRepo.preferencesFlow
                 .map { it.webDavConfig }
@@ -430,20 +483,33 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * 一键「换一批」：每次从 60+ 抖音爆款与华语热门歌手池随机重新抽样拉取一批全新热歌。
+     * 一键「换一批」：每次从 60+ 抖音爆款与华语热门歌手池（混入本地识别的偏爱歌手）重新拉取，并按黑名单过滤 + 本地口味与时段排序。
      */
     fun refreshPopularBatch(isInitialBoot: Boolean = false, avoidFirstId: String? = null) {
         viewModelScope.launch {
             isLoadingPopFlow.value = true
-            val res = musicRepo.fetchFreshPopularBatch()
+            val prefs = prefsRepo.preferencesFlow.first()
+            val taste = tasteSnapshotFlow.value
+            val preferred = if (prefs.smartTasteRecommend) taste.topFavoredArtists else emptyList()
+            val res = musicRepo.fetchFreshPopularBatch(preferredArtists = preferred)
             isLoadingPopFlow.value = false
 
             res.onSuccess { fetched ->
                 val customSongs = customPlaylistSongsFlow.value
-                val combined = AudiusPopMusicSource.shuffleFreshOrder(
-                    (customSongs + fetched).distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}" },
+                val favIds = uiState.value.favoriteIds
+                val combined = LocalTasteEngine.filterAndRankFeed(
+                    candidates = customSongs + fetched,
+                    dislikedIds = taste.dislikedIds,
+                    dislikedCanonicalKeys = taste.dislikedCanonicalKeys,
+                    artistScores = taste.artistScoreMap,
+                    favoriteIds = favIds,
+                    smartRankingEnabled = prefs.smartTasteRecommend,
                     avoidFirstId = avoidFirstId ?: playerController.state.value.currentSong?.id
                 )
+                if (combined.isEmpty()) {
+                    showStatus("当前候选歌曲均已被屏蔽，可在「我的 → 不感兴趣黑名单」恢复")
+                    return@onSuccess
+                }
                 combined.forEach { knownOnlineMap[it.id] = it }
                 popSongsFlow.value = combined
                 mandoPopSongsFlow.value = combined
@@ -463,7 +529,12 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 if (!isInitialBoot) {
-                    showStatus("已为你换上全新一批热门流行歌 (${combined.size} 首)")
+                    val hint = if (prefs.smartTasteRecommend && taste.topFavoredArtists.isNotEmpty()) {
+                        "已结合你的口味换上新鲜热歌 (${combined.size} 首)"
+                    } else {
+                        "已为你换上全新一批热门流行歌 (${combined.size} 首)"
+                    }
+                    showStatus(hint)
                 }
             }.onFailure {
                 // 仅当完全断网/飞行模式时使用本地离线曲库或演示曲兜底
@@ -858,7 +929,16 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                     res.onSuccess { fetched ->
                         val usable = if (fetched.isNotEmpty()) fetched else state.popSongs
                         usable.forEach { knownOnlineMap[it.id] = it }
-                        val fresh = AudiusPopMusicSource.shuffleFreshOrder(usable, avoidId)
+                        val taste = tasteSnapshotFlow.value
+                        val fresh = LocalTasteEngine.filterAndRankFeed(
+                            candidates = usable,
+                            dislikedIds = taste.dislikedIds,
+                            dislikedCanonicalKeys = taste.dislikedCanonicalKeys,
+                            artistScores = taste.artistScoreMap,
+                            favoriteIds = state.favoriteIds,
+                            smartRankingEnabled = state.preferences.smartTasteRecommend && scene != ListeningScene.FRESH,
+                            avoidFirstId = avoidId
+                        )
                         applySceneQueue(fresh, FeedChannel.SceneChannel(scene))
                         showStatus("已切换至「${scene.label}」(${fresh.size} 首热歌)")
                     }.onFailure {
@@ -991,8 +1071,15 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleFavorite(songId: String) {
         val isFav = uiState.value.favoriteIds.contains(songId)
+        val targetSong = resolveSongById(songId)
         viewModelScope.launch {
             musicRepo.toggleFavorite(songId, isFav)
+            targetSong?.let {
+                musicRepo.recordTasteSignal(
+                    it.artist,
+                    if (isFav) TasteSignalType.UNLIKE else TasteSignalType.LIKE
+                )
+            }
             showStatus(if (isFav) "已移出「我喜欢的」" else "已收藏到「我喜欢的」")
         }
     }
@@ -1000,9 +1087,97 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     fun doubleTapLike(songId: String) {
         val alreadyFav = uiState.value.favoriteIds.contains(songId)
         if (!alreadyFav) {
+            val targetSong = resolveSongById(songId)
             viewModelScope.launch {
                 musicRepo.ensureFavorite(songId)
+                targetSong?.let { musicRepo.recordTasteSignal(it.artist, TasteSignalType.LIKE) }
                 showStatus("已喜欢并收藏")
+            }
+        }
+    }
+
+    /**
+     * 一键标记「不感兴趣」：永久屏蔽该歌曲（支持恢复）、调低同风格噪音权重，并立即无缝切到下一首。
+     */
+    fun dislikeSong(song: Song) {
+        val canonical = ChineseTextNormalizer.canonicalSongKey(song.title, song.artist)
+        val simplify = uiState.value.preferences.autoSimplifyChinese
+        viewModelScope.launch {
+            musicRepo.dislikeSong(song)
+        }
+
+        popSongsFlow.value = popSongsFlow.value.filterNot {
+            it.id == song.id || ChineseTextNormalizer.canonicalSongKey(it.title, it.artist) == canonical
+        }
+        mandoPopSongsFlow.value = mandoPopSongsFlow.value.filterNot {
+            it.id == song.id || ChineseTextNormalizer.canonicalSongKey(it.title, it.artist) == canonical
+        }
+        popSearchResultsFlow.value = popSearchResultsFlow.value.filterNot {
+            it.id == song.id || ChineseTextNormalizer.canonicalSongKey(it.title, it.artist) == canonical
+        }
+
+        val queue = playerController.state.value.queue
+        val idx = queue.indexOfFirst { it.id == song.id }
+        if (idx >= 0) {
+            // 防止在 removeTrackAt 触发 onSongChanged 时重复计一次秒切
+            if (trackingSong?.id == song.id) {
+                trackingSong = null
+                trackingWasPlaying = false
+            }
+            playerController.removeTrackAt(idx)
+            if (playerController.state.value.queue.isEmpty()) {
+                refreshPopularBatch(isInitialBoot = false)
+            }
+        }
+        showStatus("已减少推荐《${song.displayTitle(simplify)}》，可在「我的」恢复")
+    }
+
+    fun restoreDislikedSong(entity: DislikedSongEntity) {
+        val simplify = uiState.value.preferences.autoSimplifyChinese
+        viewModelScope.launch {
+            musicRepo.restoreDislikedSong(entity)
+            showStatus("已恢复《${ChineseTextNormalizer.normalizeIfEnabled(entity.title, simplify)}》推荐")
+        }
+    }
+
+    fun clearAllDislikedSongs() {
+        viewModelScope.launch {
+            musicRepo.clearAllDislikedSongs()
+            showStatus("已清空「不感兴趣」黑名单")
+        }
+    }
+
+    private fun resolveSongById(songId: String): Song? {
+        return playerController.state.value.queue.firstOrNull { it.id == songId }
+            ?: knownOnlineMap[songId]
+            ?: uiState.value.visibleSongs.firstOrNull { it.id == songId }
+    }
+
+    private fun evaluateAndRecordPreviousTrackBehavior(nextSong: Song) {
+        val prev = trackingSong
+        val wasPlaying = trackingWasPlaying
+        val maxPos = trackingMaxPositionMs
+        val startedAt = trackingStartedAtMs
+
+        val nowPlaying = playerController.state.value.isPlaying
+        trackingSong = nextSong
+        trackingStartedAtMs = if (nowPlaying) System.currentTimeMillis() else 0L
+        trackingMaxPositionMs = 0L
+        trackingWasPlaying = nowPlaying
+
+        if (prev == null || prev.id == nextSong.id || prev.isLiveStream) return
+        val wallElapsed = if (startedAt > 0L) (System.currentTimeMillis() - startedAt) else 0L
+        val effectiveDuration = prev.durationMs.takeIf { it > 0L } ?: 30_000L
+        val listenedMs = maxOf(maxPos, if (wasPlaying) wallElapsed.coerceAtMost(effectiveDuration) else 0L)
+
+        val signal = LocalTasteEngine.evaluateSwitchBehavior(
+            listenedMs = listenedMs,
+            trackDurationMs = effectiveDuration,
+            wasActivelyPlaying = wasPlaying
+        )
+        if (signal != null) {
+            viewModelScope.launch {
+                musicRepo.recordTasteSignal(prev.artist, signal)
             }
         }
     }
@@ -1041,8 +1216,10 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun addSongToPlaylist(playlistId: Long, playlistName: String, songId: String) {
+        val targetSong = resolveSongById(songId)
         viewModelScope.launch {
             musicRepo.addSongToPlaylist(playlistId, songId)
+            targetSong?.let { musicRepo.recordTasteSignal(it.artist, TasteSignalType.ADD_TO_PLAYLIST) }
             showStatus("已添加到「$playlistName」")
         }
     }
@@ -1149,6 +1326,25 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setDynamicCoverGlow(enabled) }
     }
 
+    fun setAutoSimplifyChinese(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoSimplifyChinese(enabled)
+            showStatus(if (enabled) "已开启歌词与歌名自动繁转简" else "已切换为原始繁体显示")
+        }
+    }
+
+    fun toggleSimplifyChinese() {
+        val next = !uiState.value.preferences.autoSimplifyChinese
+        setAutoSimplifyChinese(next)
+    }
+
+    fun setSmartTasteRecommend(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setSmartTasteRecommend(enabled)
+            showStatus(if (enabled) "已开启本地智能口味与时段推荐" else "已切换为纯随机热歌轮换")
+        }
+    }
+
     fun setAutoResume(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoResume(enabled) }
     }
@@ -1241,10 +1437,18 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         val recentSongs: List<Song>
     )
 
+    private data class TasteSnapshot(
+        val dislikedSongs: List<DislikedSongEntity> = emptyList(),
+        val dislikedIds: Set<String> = emptySet(),
+        val dislikedCanonicalKeys: Set<String> = emptySet(),
+        val artistScoreMap: Map<String, Int> = emptyMap(),
+        val topFavoredArtists: List<String> = emptyList()
+    )
+
     private data class MetaBundle(
         val tab: RootTab,
         val channel: FeedChannel,
-        val lyrics: List<LyricLine>,
+        val taste: TasteSnapshot,
         val hasPermission: Boolean,
         val isScanning: Boolean
     )

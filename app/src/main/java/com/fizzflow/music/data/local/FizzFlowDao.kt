@@ -59,6 +59,31 @@ data class LyricsCacheEntity(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
+/**
+ * 「不感兴趣」歌曲黑名单表：同时记录 songId 与跨音源标准键 canonicalKey，支持随时恢复。
+ */
+@Entity(tableName = "disliked_songs")
+data class DislikedSongEntity(
+    @PrimaryKey val songId: String,
+    val title: String,
+    val artist: String,
+    val canonicalKey: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * 纯本地歌手口味亲和度画像表（零网络上传，仅用于本地智能排歌）。
+ */
+@Entity(tableName = "artist_affinity")
+data class ArtistAffinityEntity(
+    @PrimaryKey val artistKey: String,
+    val artistName: String,
+    val score: Int = 0,
+    val listenCount: Int = 0,
+    val skipCount: Int = 0,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface FizzFlowDao {
 
@@ -106,4 +131,25 @@ interface FizzFlowDao {
 
     @Query("DELETE FROM lyrics_cache WHERE songId = :songId")
     suspend fun deleteCachedLyrics(songId: String)
+
+    @Query("SELECT * FROM disliked_songs ORDER BY createdAtMs DESC")
+    fun observeDislikedSongs(): Flow<List<DislikedSongEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addDislikedSong(entity: DislikedSongEntity)
+
+    @Query("DELETE FROM disliked_songs WHERE songId = :songId")
+    suspend fun removeDislikedSong(songId: String)
+
+    @Query("DELETE FROM disliked_songs")
+    suspend fun clearAllDislikedSongs()
+
+    @Query("SELECT * FROM artist_affinity ORDER BY score DESC, updatedAtMs DESC")
+    fun observeArtistAffinities(): Flow<List<ArtistAffinityEntity>>
+
+    @Query("SELECT * FROM artist_affinity WHERE artistKey = :artistKey LIMIT 1")
+    suspend fun getArtistAffinity(artistKey: String): ArtistAffinityEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArtistAffinity(entity: ArtistAffinityEntity)
 }

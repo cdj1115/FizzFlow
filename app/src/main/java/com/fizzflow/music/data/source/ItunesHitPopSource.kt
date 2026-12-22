@@ -86,12 +86,14 @@ class ItunesHitPopSource(private val context: Context) {
     )
 
     /**
-     * 动态获取全新一批热门流行歌曲（每次调用都会重新随机抽样多组热词并发拉取 + 混入实时热歌榜）。
+     * 动态获取全新一批热门流行歌曲（每次调用都会重新随机抽样多组热词并发拉取 + 混入实时热歌榜 + 本地学习到的偏爱歌手）。
      */
-    suspend fun fetchFreshPopularBatch(): Result<List<Song>> = withContext(Dispatchers.IO) {
+    suspend fun fetchFreshPopularBatch(preferredArtists: List<String> = emptyList()): Result<List<Song>> = withContext(Dispatchers.IO) {
         coroutineScope {
             val pickedHits = douyinHitPool.shuffled().take(5)
-            val pickedArtists = mandopopArtistPool.shuffled().take(3)
+            val learnedArtists = preferredArtists.map { it.trim() }.filter { it.length >= 2 }.distinct().take(2)
+            val randomArtists = mandopopArtistPool.filterNot { it in learnedArtists }.shuffled().take(3)
+            val pickedArtists = (learnedArtists + randomArtists).distinct()
 
             val jobs = buildList {
                 add(async { fetchRssTopSongs("tw", limit = 25) })

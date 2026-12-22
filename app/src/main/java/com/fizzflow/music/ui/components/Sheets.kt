@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HeartBroken
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fizzflow.music.data.local.DislikedSongEntity
 import com.fizzflow.music.model.AudioEffectPreset
 import com.fizzflow.music.model.CustomSourceConfig
 import com.fizzflow.music.model.Playlist
@@ -64,9 +67,11 @@ import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.SubsonicConfig
 import com.fizzflow.music.model.WebDavConfig
 import com.fizzflow.music.model.formatDuration
+import com.fizzflow.music.ui.theme.FizzGlassBorder
 import com.fizzflow.music.ui.theme.FizzTextMuted
 import com.fizzflow.music.ui.theme.FizzTextPrimary
 import com.fizzflow.music.ui.theme.FizzTextSecondary
+import com.fizzflow.music.util.ChineseTextNormalizer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,7 +80,8 @@ fun PlaybackQueueSheet(
     currentIndex: Int,
     accentColor: Color,
     onSelectIndex: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    simplifyChinese: Boolean = true
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -132,14 +138,14 @@ fun PlaybackQueueSheet(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = song.title,
+                                text = song.displayTitle(simplifyChinese),
                                 color = if (isCurrent) accentColor else FizzTextPrimary,
                                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = song.artist,
+                                text = song.displayArtist(simplifyChinese),
                                 color = FizzTextMuted,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -884,6 +890,121 @@ fun CustomSourceConfigSheet(
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text("保存并测试音源", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * 「不感兴趣」屏蔽歌曲黑名单管理抽屉：支持单曲恢复推荐与一键清空黑名单。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DislikedSongsSheet(
+    dislikedSongs: List<DislikedSongEntity>,
+    simplifyChinese: Boolean,
+    accentColor: Color,
+    onRestoreSong: (DislikedSongEntity) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0E141D),
+        contentColor = FizzTextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 30.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.HeartBroken, contentDescription = null, tint = accentColor)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "不感兴趣黑名单 (${dislikedSongs.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = FizzTextPrimary
+                    )
+                }
+                if (dislikedSongs.isNotEmpty()) {
+                    TextButton(onClick = onClearAll) {
+                        Text("全部恢复", color = accentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Text(
+                text = "被屏蔽的歌曲不会再出现在推荐流与换一批结果中，随时可在此恢复。",
+                color = FizzTextMuted,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (dislikedSongs.isEmpty()) {
+                Text(
+                    text = "暂无被屏蔽的歌曲 · 在发现页点击红心右侧的「心碎」图标即可屏蔽不喜欢的曲目",
+                    color = FizzTextMuted,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.padding(vertical = 26.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(dislikedSongs, key = { it.songId }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x14FFFFFF))
+                                .border(1.dp, FizzGlassBorder, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ChineseTextNormalizer.normalizeIfEnabled(item.title, simplifyChinese),
+                                    color = FizzTextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = ChineseTextNormalizer.normalizeIfEnabled(item.artist, simplifyChinese),
+                                    color = FizzTextMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accentColor.copy(alpha = 0.18f))
+                                    .clickable { onRestoreSong(item) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Restore, contentDescription = null, tint = accentColor, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("恢复", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

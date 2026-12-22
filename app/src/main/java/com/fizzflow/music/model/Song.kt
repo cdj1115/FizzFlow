@@ -1,5 +1,7 @@
 package com.fizzflow.music.model
 
+import com.fizzflow.music.util.ChineseTextNormalizer
+
 /**
  * 音源类型：支持主流流行热歌库、自定义音源/订阅歌单、私人云（WebDAV / Navidrome）、手机本地、电台与示例。
  */
@@ -33,7 +35,13 @@ data class Song(
     val inlineLyrics: String? = null,
     val isLiveStream: Boolean = false,
     val isPreviewClip: Boolean = false
-)
+) {
+    fun displayTitle(simplifyChinese: Boolean): String =
+        ChineseTextNormalizer.normalizeIfEnabled(title, simplifyChinese)
+
+    fun displayArtist(simplifyChinese: Boolean): String =
+        ChineseTextNormalizer.normalizeIfEnabled(artist, simplifyChinese)
+}
 
 fun formatDuration(ms: Long): String {
     val safeSec = (ms.coerceAtLeast(0L) / 1000L)
