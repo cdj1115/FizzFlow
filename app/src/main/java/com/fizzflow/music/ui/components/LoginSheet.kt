@@ -115,7 +115,7 @@ fun LoginSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "登录微泡音乐",
+                text = "登录云汐音乐",
                 style = MaterialTheme.typography.titleLarge,
                 color = FizzTextPrimary
             )
@@ -387,7 +387,7 @@ private fun OAuthConfirmPanel(
             fontSize = 16.sp
         )
         Text(
-            text = "将使用你的 ${provider.label} 身份登录「微泡音乐」，解锁全部在线流行歌曲、歌单收藏与通勤同步。",
+            text = "将使用你的 ${provider.label} 身份登录「云汐音乐」，解锁全部在线流行歌曲、歌单收藏与通勤同步。",
             color = FizzTextSecondary,
             fontSize = 13.sp
         )

@@ -24,7 +24,7 @@ class DemoMusicSource(private val context: Context) : MusicSource {
             Song(
                 id = "demo_morning_commute",
                 title = "早高峰的微光",
-                artist = "微泡声场 · 极光 Lo-Fi",
+                artist = "云汐声场 · 极光 Lo-Fi",
                 album = "早安通勤集",
                 durationMs = 24_000L,
                 mediaUri = "android.resource://$pkg/${R.raw.demo_morning_commute}",
@@ -34,7 +34,7 @@ class DemoMusicSource(private val context: Context) : MusicSource {
                 sourceType = SourceType.DEMO,
                 dateAddedSec = 3L,
                 inlineLyrics = """
-                    [00:00.00]微泡音乐 · 早安通勤频道
+                    [00:00.00]云汐音乐 · 早安通勤频道
                     [00:02.60]清晨的第一束光 落在耳机微亮边缘
                     [00:06.20]关掉人群的喧嚣 只留下清澈的鼓点
                     [00:10.00]上下轻滑换一首心情
@@ -46,7 +46,7 @@ class DemoMusicSource(private val context: Context) : MusicSource {
             Song(
                 id = "demo_midnight_metro",
                 title = "穿城地铁 22:15",
-                artist = "微泡声场 · 暮夜 Synth",
+                artist = "云汐声场 · 暮夜 Synth",
                 album = "下班放空录",
                 durationMs = 24_000L,
                 mediaUri = "android.resource://$pkg/${R.raw.demo_midnight_metro}",
@@ -68,7 +68,7 @@ class DemoMusicSource(private val context: Context) : MusicSource {
             Song(
                 id = "demo_rainy_vinyl",
                 title = "雨窗与黑胶",
-                artist = "微泡声场 · 暖金爵士",
+                artist = "云汐声场 · 暖金爵士",
                 album = "琥珀慢时光",
                 durationMs = 24_000L,
                 mediaUri = "android.resource://$pkg/${R.raw.demo_rainy_vinyl}",

@@ -83,7 +83,7 @@ enum class AvatarPreset(val id: String, val label: String) {
     GOLDEN_ROOFTOP("golden_rooftop", "天台夕阳"),
     MIDNIGHT_NEON("midnight_neon", "霓虹雨夜"),
     WARM_CAFE("warm_cafe", "暖阳咖啡"),
-    FIZZ_LOGO("fizz_logo", "琉璃微泡");
+    FIZZ_LOGO("fizz_logo", "云汐流光");
 
     companion object {
         fun fromId(id: String?): AvatarPreset = entries.firstOrNull { it.id == id } ?: METRO_DUSK

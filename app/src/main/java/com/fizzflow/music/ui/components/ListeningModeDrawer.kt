@@ -288,7 +288,7 @@ fun ListeningModeDrawerSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "微泡音乐 · 专为你定制的纯粹通勤声场",
+                text = "云汐音乐 · 专为你定制的纯粹通勤声场",
                 color = FizzTextMuted,
                 fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.CenterHorizontally)

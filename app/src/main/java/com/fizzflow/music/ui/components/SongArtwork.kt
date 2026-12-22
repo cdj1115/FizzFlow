@@ -3,6 +3,8 @@ package com.fizzflow.music.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -16,23 +18,219 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * 360° 环绕圆形流光进度条 + 旋转黑胶写真唱盘一体化组件：
+ * - 外圈：从 12 点钟方向顺时针 360° 环绕整张光碟的流光进度环 + 发光进度圆珠；
+ * - 交互：手指触碰外圈进度环可顺滑沿圆周拖拽调节进度；触碰光碟内部则透传单击看词、双击红心与上下滑切歌；
+ * - 连续广播态（isLiveStream == true）：外圈呈现匀速流转的极光呼吸光弧。
+ */
+@Composable
+fun CircularProgressVinylDisc(
+    songKey: String,
+    artworkUri: String?,
+    isPlaying: Boolean,
+    isLiveStream: Boolean,
+    progressFraction: Float,
+    accentColor: Color,
+    onPreviewChange: (Float?) -> Unit,
+    onSeekCommit: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isScrubbing by remember(songKey) { mutableStateOf(false) }
+    var liveOrbitDeg by remember(songKey) { mutableFloatStateOf(-90f) }
+
+    val latestOnPreview by rememberUpdatedState(onPreviewChange)
+    val latestOnCommit by rememberUpdatedState(onSeekCommit)
+
+    LaunchedEffect(songKey, isPlaying, isLiveStream) {
+        if (!isLiveStream || !isPlaying) return@LaunchedEffect
+        var lastNanos = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dtSec = ((now - lastNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+            lastNanos = now
+            liveOrbitDeg = (liveOrbitDeg + dtSec * 32f) % 360f
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .pointerInput(songKey, isLiveStream) {
+                if (isLiveStream) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val outerRadius = size.width.coerceAtMost(size.height) / 2f - 10.dp.toPx()
+                    val dist = hypot(down.position.x - center.x, down.position.y - center.y)
+
+                    // 仅当手指落在外圈进度环热区时接管圆周拖拽，内圈完全保留单击看词/双击红心/上下滑切歌
+                    val hitInner = outerRadius - 24.dp.toPx()
+                    val hitOuter = outerRadius + 22.dp.toPx()
+                    if (dist !in hitInner..hitOuter) {
+                        return@awaitEachGesture
+                    }
+
+                    down.consume()
+                    isScrubbing = true
+                    var lastFrac = pointToClockwiseFraction(down.position, center)
+                    latestOnPreview(lastFrac)
+
+                    val pointerId = down.id
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        lastFrac = pointToClockwiseFraction(change.position, center)
+                        latestOnPreview(lastFrac)
+                        change.consume()
+                    }
+
+                    isScrubbing = false
+                    latestOnPreview(null)
+                    latestOnCommit(lastFrac)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        // 内层旋转黑胶唱盘（留出外围 16dp 环绕进度轨道空间）
+        RotatingPortraitDisc(
+            songKey = songKey,
+            artworkUri = artworkUri,
+            isPlaying = isPlaying,
+            accentColor = accentColor,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+        )
+
+        // 外围 360° 环绕圆形进度条与发光圆珠
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val ringInset = 8.dp.toPx()
+            val diameter = (size.minDimension - ringInset * 2f).coerceAtLeast(1f)
+            val radius = diameter / 2f
+            val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+            val arcSize = Size(diameter, diameter)
+            val center = Offset(size.width / 2f, size.height / 2f)
+
+            val trackStroke = 3.2.dp.toPx()
+            val activeStroke = if (isScrubbing) 5.2.dp.toPx() else 3.8.dp.toPx()
+
+            // 1. 360° 完整底环轨道
+            drawCircle(
+                color = Color.White.copy(alpha = 0.14f),
+                radius = radius,
+                center = center,
+                style = Stroke(width = trackStroke)
+            )
+
+            if (isLiveStream) {
+                // 连续广播态：环绕光碟流转的极光呼吸光弧
+                drawArc(
+                    color = accentColor.copy(alpha = 0.24f),
+                    startAngle = liveOrbitDeg,
+                    sweepAngle = 128f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = 8.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = accentColor,
+                    startAngle = liveOrbitDeg,
+                    sweepAngle = 128f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = activeStroke, cap = StrokeCap.Round)
+                )
+            } else {
+                val clamped = progressFraction.coerceIn(0f, 1f)
+                val sweep = 360f * clamped
+
+                // 2. 柔光外晕进度弧 + 高亮核心进度弧（从 12 点钟 -90° 顺时针环绕整圈）
+                if (sweep > 0.4f) {
+                    drawArc(
+                        color = accentColor.copy(alpha = if (isScrubbing) 0.36f else 0.24f),
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = accentColor,
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = activeStroke, cap = StrokeCap.Round)
+                    )
+                }
+
+                // 3. 环绕轨道顶端发光拖拽圆珠
+                val angleRad = Math.toRadians((-90.0 + sweep.toDouble()))
+                val thumbCenter = Offset(
+                    x = center.x + (radius * cos(angleRad)).toFloat(),
+                    y = center.y + (radius * sin(angleRad)).toFloat()
+                )
+                drawCircle(
+                    color = accentColor.copy(alpha = if (isScrubbing) 0.42f else 0.28f),
+                    radius = if (isScrubbing) 12.dp.toPx() else 8.5.dp.toPx(),
+                    center = thumbCenter
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = if (isScrubbing) 6.8.dp.toPx() else 5.2.dp.toPx(),
+                    center = thumbCenter
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = if (isScrubbing) 3.4.dp.toPx() else 2.5.dp.toPx(),
+                    center = thumbCenter
+                )
+            }
+        }
+    }
+}
+
+private fun pointToClockwiseFraction(point: Offset, center: Offset): Float {
+    val rawDeg = Math.toDegrees(atan2((point.y - center.y).toDouble(), (point.x - center.x).toDouble())).toFloat()
+    val clockwiseFrom12 = ((rawDeg + 90f) % 360f + 360f) % 360f
+    return (clockwiseFrom12 / 360f).coerceIn(0f, 1f)
+}
 
 /**
  * 圆形黑胶旋转写真唱片组件：

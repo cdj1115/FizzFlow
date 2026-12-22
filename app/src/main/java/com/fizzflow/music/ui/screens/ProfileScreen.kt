@@ -145,7 +145,7 @@ fun ProfileScreen(
                         )
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("未登录微泡账号", style = MaterialTheme.typography.titleLarge, color = FizzTextPrimary)
+                            Text("未登录云汐账号", style = MaterialTheme.typography.titleLarge, color = FizzTextPrimary)
                             Spacer(modifier = Modifier.height(3.dp))
                             Text("轻点头像可自定义相册照片 · 登录后解锁听歌", color = FizzTextSecondary, fontSize = 12.sp)
                         }

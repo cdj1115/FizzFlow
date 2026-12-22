@@ -9,8 +9,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -85,13 +83,11 @@ import com.fizzflow.music.model.PlaybackRepeatMode
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.formatDuration
 import com.fizzflow.music.ui.FizzFlowUiState
+import com.fizzflow.music.ui.components.CircularProgressVinylDisc
 import com.fizzflow.music.ui.components.FloatingHeartOverlay
 import com.fizzflow.music.ui.components.HeartBurst
 import com.fizzflow.music.ui.components.LyricsView
 import com.fizzflow.music.ui.components.MiniEqualizerBars
-import com.fizzflow.music.ui.components.RotatingPortraitDisc
-import com.fizzflow.music.ui.components.SlimMusicScrubber
-import com.fizzflow.music.ui.theme.FizzGlassBorder
 import com.fizzflow.music.ui.theme.FizzLikePink
 import com.fizzflow.music.ui.theme.FizzTextMuted
 import com.fizzflow.music.ui.theme.FizzTextPrimary
@@ -484,49 +480,14 @@ private fun DiscoverSongPage(
     val progressFraction = previewFraction
         ?: (displayPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
-    // 封面下方两行无框实时滚动歌词（自动匹配 LRCLIB / 本地 .lrc，无词时一键搜词）
-    val floatingLine1: String
-    val floatingLine2: String
-    if (!isLoggedIn) {
-        floatingLine1 = "登录后解锁全曲免费畅听"
-        floatingLine2 = "支持微信 / QQ / 手机号一键进入"
-    } else if (song.isLiveStream) {
-        floatingLine1 = liveNowPlayingTitle?.takeIf { it.isNotBlank() }
-            ?.let { "正在播出：${ChineseTextNormalizer.normalizeIfEnabled(it, simplifyChinese)}" }
-            ?: "24 小时连续播完整华语流行歌 · 无 30 秒限制"
-        floatingLine2 = "上下滑动可切换不同音乐电台频道"
-    } else if (isBuffering) {
-        floatingLine1 = "正在缓冲高音质流行曲目..."
-        floatingLine2 = "上下滑动可随时切换下一首"
-    } else if (isLoadingLyrics) {
-        floatingLine1 = "正在智能匹配同步歌词..."
-        floatingLine2 = "轻点封面进入全屏歌词视图"
-    } else if (lyrics.isNotEmpty()) {
-        val timedIdx = LrcParser.findActiveIndex(lyrics, displayPositionMs)
-        val idx = if (timedIdx >= 0) {
-            timedIdx
-        } else {
-            // 30 秒高潮副歌模式：从歌词中段副歌区按播放进度柔和轮换展示，轻点可浏览全曲完整歌词
-            val chorusStart = (lyrics.size / 3).coerceAtLeast(0)
-            (chorusStart + (displayPositionMs / 4000L).toInt()).coerceIn(0, (lyrics.size - 1).coerceAtLeast(0))
-        }
-        floatingLine1 = ChineseTextNormalizer.normalizeIfEnabled(lyrics.getOrNull(idx)?.text.orEmpty(), simplifyChinese)
-        floatingLine2 = lyrics.getOrNull(idx + 1)?.text
-            ?.let { ChineseTextNormalizer.normalizeIfEnabled(it, simplifyChinese) }
-            ?: "轻点查看全曲完整歌词"
-    } else {
-        floatingLine1 = "暂未自动匹配歌词 · 轻点在线搜词"
-        floatingLine2 = "支持永久缓存同步歌词 · 双击红心收藏"
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(top = 64.dp, bottom = 78.dp, start = 22.dp, end = 22.dp)
+            .padding(top = 64.dp, bottom = 84.dp, start = 22.dp, end = 22.dp)
     ) {
-        // 中央主舞台：旋转圆形黑胶写真照 或 全屏滚动歌词
+        // 中央主舞台：360° 环绕圆形进度条黑胶写真唱盘 或 全屏滚动歌词（彻底移除下方冗余提示文字框）
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -558,15 +519,14 @@ private fun DiscoverSongPage(
                         onExitLyrics = onToggleLyricsMode
                     )
                 } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxSize()
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.80f)
-                                .widthIn(max = 318.dp)
+                                .fillMaxWidth(0.84f)
+                                .widthIn(max = 336.dp)
                                 .aspectRatio(1f)
                                 .graphicsLayer {
                                     val s = if (isPlaying) breathScale else 0.97f
@@ -575,19 +535,43 @@ private fun DiscoverSongPage(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            RotatingPortraitDisc(
+                            CircularProgressVinylDisc(
                                 songKey = song.id,
                                 artworkUri = song.artworkUri,
                                 isPlaying = isPlaying,
+                                isLiveStream = song.isLiveStream,
+                                progressFraction = progressFraction,
                                 accentColor = accentColor,
+                                onPreviewChange = { previewFraction = it },
+                                onSeekCommit = { frac ->
+                                    if (isCurrentPage && !song.isLiveStream) {
+                                        onSeekTo((frac * safeDuration).toLong())
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            if (!isLoggedIn) {
+                            // 拖拽圆环进度时在唱盘中央浮现极简时间胶囊
+                            if (previewFraction != null && !song.isLiveStream) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xD80A0F18))
+                                        .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "${formatDuration(displayPositionMs)} / ${formatDuration(safeDuration)}",
+                                        color = FizzTextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else if (!isLoggedIn) {
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
-                                        .padding(18.dp)
+                                        .padding(26.dp)
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(Color(0xD80A0F18))
                                         .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
@@ -599,46 +583,6 @@ private fun DiscoverSongPage(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("登录后立即畅听", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(26.dp))
-
-                        // 无框实时上滑滚动双行歌词
-                        AnimatedContent(
-                            targetState = floatingLine1 to floatingLine2,
-                            transitionSpec = {
-                                (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 3 }) togetherWith
-                                    (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 3 })
-                            },
-                            label = "liveFloatingLyric",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    when {
-                                        !isLoggedIn -> onOpenLogin()
-                                        lyrics.isEmpty() && !isLoadingLyrics -> onOpenLyricsSearch()
-                                        else -> onToggleLyricsMode()
-                                    }
-                                }
-                                .padding(horizontal = 4.dp)
-                        ) { (line1, line2) ->
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(
-                                    text = line1,
-                                    color = FizzTextPrimary.copy(alpha = 0.94f),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = line2,
-                                    color = FizzTextPrimary.copy(alpha = 0.56f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -686,17 +630,37 @@ private fun DiscoverSongPage(
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
 
-            Text(
-                text = song.displayArtist(simplifyChinese),
-                color = FizzTextSecondary,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val subtitleText = if (song.isLiveStream && !liveNowPlayingTitle.isNullOrBlank()) {
+                    "正在播出：${ChineseTextNormalizer.normalizeIfEnabled(liveNowPlayingTitle, simplifyChinese)}"
+                } else {
+                    song.displayArtist(simplifyChinese)
+                }
+                Text(
+                    text = subtitleText,
+                    color = FizzTextSecondary,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!song.isLiveStream) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "${formatDuration(displayPositionMs)} / ${if (durationMs > 0L) formatDuration(safeDuration) else "--:--"}",
+                        color = FizzTextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // 极简透明操作行（参考图二，保留实用操作、去除评论和金币噪音）
             Row(
@@ -770,64 +734,6 @@ private fun DiscoverSongPage(
                         modifier = Modifier
                             .size(26.dp)
                             .clickable(onClick = onOpenQueue)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            if (song.isLiveStream) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "● LIVE 实时正版流行广播 · 连续畅听不中断",
-                        color = FizzTextPrimary.copy(alpha = 0.90f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "切回点播 >",
-                        color = accentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable(onClick = onToggleRadioMode)
-                    )
-                }
-            } else {
-                // 2.5dp 汽水式极细流光进度条
-                SlimMusicScrubber(
-                    fraction = progressFraction,
-                    accentColor = accentColor,
-                    onPreviewChange = { previewFraction = it },
-                    onSeekCommit = { frac ->
-                        if (isCurrentPage) {
-                            onSeekTo((frac * safeDuration).toLong())
-                        }
-                    }
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = formatDuration(displayPositionMs),
-                        color = FizzTextPrimary.copy(alpha = 0.72f),
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        text = if (durationMs > 0L) formatDuration(safeDuration) else "--:--",
-                        color = FizzTextMuted,
-                        fontSize = 11.sp
                     )
                 }
             }
