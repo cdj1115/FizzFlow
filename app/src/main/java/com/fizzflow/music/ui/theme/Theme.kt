@@ -10,12 +10,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.fizzflow.music.model.ThemePreset
 
-val FizzGlassSurface = Color(0x1CFFFFFF)
-val FizzGlassBorder = Color(0x2EFFFFFF)
-val FizzTextPrimary = Color(0xFFF8FAFC)
-val FizzTextSecondary = Color(0xB8E2E8F0)
-val FizzTextMuted = Color(0x78CBD5E1)
-val FizzLikePink = Color(0xFFFF4D7D)
+val FizzGlassSurface = Color(0xFF232320)
+val FizzGlassBorder = Color(0xFF3C3C36)
+val FizzTextPrimary = Color(0xFFF7F3EA)
+val FizzTextSecondary = Color(0xFFC3BFB6)
+val FizzTextMuted = Color(0xFFA09D95)
+val FizzLikePink = Color(0xFFFF8352)
 
 @Composable
 fun FizzFlowTheme(
@@ -29,16 +29,20 @@ fun FizzFlowTheme(
 
     val colorScheme = darkColorScheme(
         primary = primaryColor,
-        onPrimary = Color(0xFF041114),
+        onPrimary = Color(0xFF191612),
         secondary = secondaryColor,
-        onSecondary = Color(0xFF070A10),
+        onSecondary = Color(0xFF191612),
         background = backgroundColor,
         onBackground = FizzTextPrimary,
-        surface = Color(0xFF10151C),
+        surface = Color(0xFF1D1D1A),
         onSurface = FizzTextPrimary,
-        surfaceVariant = Color(0xFF1A222E),
+        surfaceVariant = Color(0xFF292925),
         onSurfaceVariant = FizzTextSecondary,
-        outline = FizzGlassBorder
+        outline = FizzGlassBorder,
+        outlineVariant = Color(0xFF353530),
+        surfaceContainer = Color(0xFF232320),
+        surfaceContainerHigh = Color(0xFF292925),
+        error = Color(0xFFFF9588)
     )
 
     val typography = Typography(

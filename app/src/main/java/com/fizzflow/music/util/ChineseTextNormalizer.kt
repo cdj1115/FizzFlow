@@ -1,17 +1,28 @@
 package com.fizzflow.music.util
 
 import android.icu.text.Transliterator
+import android.os.Build
+import androidx.annotation.RequiresApi
 
 /**
  * 零体积膨胀的繁简中文转换与歌曲标识归一工具：
- * - Android 真机运行态（API 26+）直接调用系统内置 ICU4J `Traditional-Simplified` 词组级引擎；
+ * - Android 10 及更高版本使用系统 ICU 的词组级转换，较早版本使用内置字表。
  * - JVM 单元测试环境自动回退至高频繁简字映射表，确保测试与真机行为一致。
  */
 object ChineseTextNormalizer {
 
     private val icuFailed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private val threadTransliterator = ThreadLocal<Transliterator?>()
+    @RequiresApi(29)
+    private object SystemConverter {
+        private val instances = ThreadLocal<Transliterator>()
+
+        fun convert(text: String): String {
+            val converter = instances.get() ?: Transliterator.getInstance("Traditional-Simplified")
+                .also { instances.set(it) }
+            return converter.transliterate(text)
+        }
+    }
 
     private val bracketNoiseRegex = Regex("""[\(\[（【].*?[\)\]）】]""")
     private val featSplitRegex = Regex("""(?i)\s+(?:feat\.|ft\.)\s+.*$""")
@@ -224,17 +235,10 @@ object ChineseTextNormalizer {
         }
         if (!hasNonAscii) return text
 
-        if (!icuFailed.get()) {
+        if (Build.VERSION.SDK_INT >= 29 && !icuFailed.get()) {
             try {
-                var trans = threadTransliterator.get()
-                if (trans == null) {
-                    trans = Transliterator.getInstance("Traditional-Simplified")
-                    threadTransliterator.set(trans)
-                }
-                if (trans != null) {
-                    return trans.transliterate(text)
-                }
-            } catch (_: Throwable) {
+                return SystemConverter.convert(text)
+            } catch (_: RuntimeException) {
                 icuFailed.set(true)
             }
         }

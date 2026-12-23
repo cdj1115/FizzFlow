@@ -1,5 +1,6 @@
 package com.fizzflow.music.player
 
+import com.fizzflow.music.model.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,6 +11,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * 2. 提供标准化的蓝牙车载/手表实时歌词元数据封装方法。
  */
 object PlaybackSessionBridge {
+
+    // Both the service and its in-app controllers run on the main thread in this process.
+    internal var queue: List<Song> = emptyList()
+
+    internal fun songAt(index: Int, mediaId: String?): Song? =
+        queue.getOrNull(index)?.takeIf { it.id == mediaId }
 
     const val ACTION_TOGGLE_FAVORITE = "com.fizzflow.music.action.TOGGLE_FAVORITE"
 

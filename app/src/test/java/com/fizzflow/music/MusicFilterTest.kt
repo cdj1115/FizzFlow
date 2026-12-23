@@ -34,6 +34,16 @@ class MusicFilterTest {
     }
 
     @Test
+    fun offlineFallbackAndPreviouslyLoadedRecommendationsHonorDemoVisibility() {
+        val demo = Song("demo", "示例", "沿听", "", 24_000L, "android.resource://demo", sourceType = SourceType.DEMO)
+        val local = Song("local", "我的音乐", "歌手", "", 80_000L, "content://library/1", sourceType = SourceType.LOCAL)
+        val hidden = UserPreferences(showDemoTracks = false)
+        assertEquals(emptyList<Song>(), MusicRepository.filterPlayableSongs(listOf(demo), hidden))
+        assertEquals(listOf(local), MusicRepository.filterPlayableSongs(listOf(demo, local), hidden))
+        assertEquals(listOf(demo), MusicRepository.filterPlayableSongs(listOf(demo), hidden.copy(showDemoTracks = true)))
+    }
+
+    @Test
     fun greetingRespectsCustomNicknameAndTimeOfDay() {
         val named = UserPreferences(nickname = "阿明")
         assertEquals("早上好，阿明", named.buildGreeting(hourOfDay = 8))

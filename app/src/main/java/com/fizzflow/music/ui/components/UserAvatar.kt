@@ -4,12 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,14 +33,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,7 +66,7 @@ fun avatarPresetDrawableRes(preset: AvatarPreset): Int = when (preset) {
     AvatarPreset.GOLDEN_ROOFTOP -> R.drawable.portrait_golden_rooftop
     AvatarPreset.MIDNIGHT_NEON -> R.drawable.portrait_midnight_neon
     AvatarPreset.WARM_CAFE -> R.drawable.portrait_warm_cafe
-    AvatarPreset.FIZZ_LOGO -> R.drawable.ic_launcher_art
+    AvatarPreset.FIZZ_LOGO -> R.mipmap.ic_launcher
 }
 
 /**
@@ -87,9 +84,12 @@ fun UserAvatar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val customFile = customAvatarPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+    val customFile = remember(customAvatarPath) {
+        customAvatarPath?.let { File(it) }?.takeIf { it.isFile && it.length() > 0L }
+    }
     val validNetworkUrl = networkAvatarUrl?.trim()?.takeIf { it.startsWith("http") }
-    val modelData: Any = customFile ?: validNetworkUrl ?: avatarPresetDrawableRes(avatarPreset)
+    val photo = customFile ?: validNetworkUrl
+    val preset = avatarPresetDrawableRes(avatarPreset)
 
     Box(
         modifier = modifier
@@ -101,31 +101,23 @@ fun UserAvatar(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(Color(0xFF101824))
-                .border(
-                    width = 2.dp,
-                    brush = Brush.sweepGradient(
-                        listOf(
-                            accentColor.copy(alpha = 0.85f),
-                            Color.White.copy(alpha = 0.25f),
-                            accentColor.copy(alpha = 0.55f),
-                            accentColor.copy(alpha = 0.85f)
-                        )
-                    ),
-                    shape = CircleShape
-                )
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, FizzGlassBorder, CircleShape)
                 .padding(2.dp)
                 .clip(CircleShape)
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(modelData)
-                    .crossfade(220)
-                    .build(),
-                contentDescription = "个人头像",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (photo != null) {
+                val request = remember(context, photo, preset) {
+                    ImageRequest.Builder(context).data(photo).error(preset).crossfade(true).build()
+                }
+                AsyncImage(model = request, contentDescription = "个人头像",
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else if (avatarPreset == AvatarPreset.FIZZ_LOGO) {
+                Image(painterResource(R.drawable.yanting_mark), "沿听头像",
+                    Modifier.fillMaxSize().background(Color(0xFFFF8352)).padding(size * 0.13f))
+            } else {
+                Image(painterResource(preset), "个人头像", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
         }
 
         if (showEditBadge) {
@@ -135,13 +127,13 @@ fun UserAvatar(
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(accentColor)
-                    .border(1.5.dp, Color(0xFF0A0F18), CircleShape),
+                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.CameraAlt,
                     contentDescription = "更换头像",
-                    tint = Color(0xFF041014),
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(13.dp)
                 )
             }
@@ -164,24 +156,25 @@ fun AvatarPickerSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp)
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "自定义你的专属头像",
+                text = "更换头像",
                 style = MaterialTheme.typography.titleLarge,
                 color = FizzTextPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "头像将同步展示在「我的」与左侧「听歌模式」中",
+                text = "此头像会显示在「我的」和听歌模式中。",
                 color = FizzTextMuted,
                 fontSize = 12.sp
             )
@@ -204,7 +197,7 @@ fun AvatarPickerSheet(
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentColor,
-                    contentColor = Color(0xFF041014)
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -213,13 +206,13 @@ fun AvatarPickerSheet(
             ) {
                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("从手机相册挑选照片", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("从相册选择", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
 
             Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = "或选择内置氛围头像",
+                text = "内置头像",
                 color = FizzTextSecondary,
                 fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.Start)
@@ -266,7 +259,7 @@ fun AvatarPickerSheet(
                                                 .background(accentColor),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF041014), modifier = Modifier.size(13.dp))
+                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(13.dp))
                                         }
                                     }
                                 }
@@ -282,53 +275,6 @@ fun AvatarPickerSheet(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * 极简 3 柱实时跳动声波小指示器（播放时灵动起伏，暂停时安静收起）。
- */
-@Composable
-fun MiniEqualizerBars(
-    isPlaying: Boolean,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    val infinite = rememberInfiniteTransition(label = "miniEq")
-    val h1 by infinite.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "eq1"
-    )
-    val h2 by infinite.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "eq2"
-    )
-    val h3 by infinite.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(370, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "eq3"
-    )
-
-    Row(
-        modifier = modifier.height(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        val heights = if (isPlaying) listOf(h1, h2, h3) else listOf(0.32f, 0.52f, 0.32f)
-        heights.forEach { frac ->
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .height((14.dp * frac).coerceAtLeast(3.dp))
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color)
-            )
         }
     }
 }

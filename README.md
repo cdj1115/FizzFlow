@@ -1,68 +1,39 @@
-# 云汐音乐 (YunXi Music · FizzFlow)
+# 沿听
 
-一款专为上下班通勤场景设计的轻量、零广告 Android 音乐播放器（v1.5.0）：采用专属「云汐 · 潮汐星轨」视觉风格、动态开屏启动页、开屏自动播放、非原唱整首完整翻唱曲库、开源 JWT / GitHub 直连 / QQ 高清头像登录与四档真实音质切换。
+沿听是一款 Android 音乐播放器，支持本地音乐、WebDAV、Navidrome/Subsonic、在线曲目和直播电台。原名「云汐音乐」，从 1.6.0 起使用新名称和图标。支持 Android 8.0 及以上版本。
 
-## 核心特性（v1.5.0）
+[下载沿听 v1.6.0 安装包](https://github.com/cdj1115/FizzFlow/releases/download/v1.6.0/Yanting-v1.6.0-release.apk) · [查看版本记录](https://github.com/cdj1115/FizzFlow/releases)
 
-- **专属「云汐 · 潮汐星轨」风格与动态开屏启动页**：
-  - 全新 `云汐幻彩`（珊瑚暮紫 × 潮汐流光）招牌主题，底部悬浮磨砂玻璃胶囊导航栏、60 刻度月相星轨唱盘外环、三层潮汐正弦海平线与微光浮尘背景；
-  - 专属潮汐波纹开屏启动页（约 1.85 秒可跳过），后台同步连接 MediaSession 并预加载曲库，结束即刻自动开播。
-- **打开 App 自动播放 & 整首完整翻唱曲库（告别 30 秒原唱）**：
-  - 默认开启「打开 App 自动播放音乐」，不再被登录弹窗阻断日常听歌；
-  - 新增「整首翻唱」音源（公开 RSS 2.0 订阅源 + 播客单曲检索），默认首页置顶 3–5 分钟完整时长非原唱翻唱歌曲，顶栏一键切换「整首翻唱」纯享模式。
-- **开源接口拟真/真实联网多渠道登录**：
-  - **云汐 / 开源 JWT**：支持本地 Room `PBKDF2-HMAC-SHA256` 加盐注册/登录与 3 段式 `HMAC-SHA256` JWT 签发，兼容 DummyJSON 真实 JWT 接口（`emilys` / `emilyspass`）；
-  - **GitHub REST API 直连**：输入用户名拉取真实公开头像，或填写 Personal Access Token 实时校验；
-  - **QQ 官方高清头像 CDN + 手机号验证码演示**：输入 QQ 号实时预览真实头像（`q1.qlogo.cn`）并通过算式校验登录。
-- **四档真实音质与空间声场切换**：
-  - `省流标准 (64K)` / `均衡流畅 (128K)` / `HQ 臻品 (320K)` / `母带全景（登录免费解锁）`，三层真实联动：流地址优选直链 + ExoPlayer `maxAudioBitrate` + Android 原生 `Virtualizer` / `Equalizer` / `BassBoost`。
-- **360° 环绕光碟流光进度条 & 极简黑胶唱针臂**：
-  - 全屏单手上下滑动无缝切歌，双击红心收藏，进度条直接 **360° 顺时针环绕中央圆形光碟**（支持手指沿外圈圆环顺滑拖拽调节进度），配极简金属黑胶唱针臂起落动效；
-  - 60fps 丝滑旋转黑胶唱盘（暂停不回弹）与高清封面/写真照轮换，支持「极光暗夜」与「汽水莫兰迪」双背景风格及专辑封面动态流光染色；
-  - 打开 App 按早/午/晚实时时段自动弹出贴心通勤问候。
-- **15 种听歌模式抽屉 & 动态热歌轮换**：
-  - 左侧滑出「听歌模式」抽屉：内置「流行模式 / 熟悉模式 / 新鲜模式」3 大主模式与「华语流行 / 抖音热曲 / 通勤必听 / 深夜 EMO / 国风雅韵 / DJ 电音」等 12 个场景频道；
-  - 基于公开榜单 RSS 与热词抽样并发引擎，国内移动网络秒开，支持随时点击「换一批」刷新不重样歌单。
-- **告别 30 秒 · 三位一体完整畅听（多源自由接入）**：
-  - **首页一键「连续听」24h 华语流行广播**：内置 11 条实测秒连的正版华语/亚洲流行直播流（音乐之声、AsiaFM 亚洲音乐台、891 高清音乐台等），全程完整歌曲不中断，实时显示 ICY 播出曲目名；
-  - **剪贴板 / 文件一键导源（MusicFree 风格契约）**：复制 JSON 配置口令、带查询参数的搜索接口、`.m3u` / `.json` 链接或多行音频直链列表即可一键导入，支持自动将 30 秒试听副歌替换为完整全曲；
-  - **全曲自动置顶 &「只播完整全曲」开关**：自动优先排布手机本地 `MediaStore` 无损/MP3、WebDAV 网盘与 Navidrome 私有云完整歌曲，支持一键隐藏所有 30 秒试听片段。
-- **逐行同步动态歌词 & 实时繁简转换（LRCLIB 开放词库）**：
-  - 单击唱盘一键切换「唱盘 / 逐行滚动歌词」视图，支持歌词与歌名**自动繁转简**及歌词页一键实时切换「简体 / 原繁」；
-  - 四级歌词加载管线（Room 本地缓存 → 同名 `.lrc` 歌词 → LRCLIB 跨繁简自动评分匹配 → 手动搜词绑定），30 秒副歌模式自动定位至中段副歌区。
-- **本地无感口味学习 &「不感兴趣」屏蔽（零隐私上传）**：
-  - 纯本地统计完播、红心收藏与 3 秒秒切行为，结合早高峰/日间/晚下班/深夜通勤时段自动优化热歌排序并混入偏爱歌手；
-  - 发现页支持一键点击「不感兴趣（心碎图标）」跨音源拉黑歌曲并无缝切歌，随时可在「我的 → 不感兴趣黑名单」恢复。
-- **旗舰通勤播放内核 & 实时耳机声场**：
-  - **500MB 边听边存缓存池 & 断流自愈**：基于 Media3 `SimpleCache` 自动落盘听过的在线/网盘歌曲（进地铁零流量秒开），弱网自动指数退避重连 2 次，死链自动无缝跳首；
-  - **护耳柔和淡入淡出 & 防爆音响度均衡**：播放/暂停/切歌 330ms 平滑音量过渡，配合 `DynamicsProcessing` 硬限幅器与响度补偿抹平跨源音量差；
-  - **抖音风倍速升降调 + 实时 EQ**：内置 `0.85x 微醺降调`、`0.92x 舒缓慢放`、`1.12x 元气通勤`、`1.20x 律动升调` 与 4 档原生 EQ 均衡器；
-  - **锁屏一键红心 & 蓝牙车载实时歌词**：系统锁屏与下拉通知栏直接点「❤️ 红心收藏」，支持通过蓝牙 AVRCP 将当前滚动歌词实时投送至汽车中控屏与智能手表，歌词页支持 `±0.5s` 时间轴校准并按单曲永久记忆。
+<p>
+  <img src="docs/screenshots/discover.png" width="30%" alt="发现页，显示早高峰的微光的唱片封面和播放控件">
+  <img src="docs/screenshots/library.png" width="30%" alt="曲库页，显示按来源搜索、歌曲列表与迷你播放器">
+  <img src="docs/screenshots/profile.png" width="30%" alt="我的页面，显示播放偏好、音源与外观设置">
+</p>
 
-## 技术栈
+以上为应用界面使用示例数据渲染的预览。
 
-- **UI**：Kotlin 2.0 + Jetpack Compose (Material 3) + Coil + Palette 动态取色
-- **播放内核**：AndroidX Media3 1.5 (`ExoPlayer`, `MediaSessionService`, `OkHttpDataSource`) + Android `audiofx` (`Equalizer`, `BassBoost`)
-- **本地存储**：Room Database（收藏、歌单、最近播放、歌词缓存）+ Preferences DataStore
-- **最低系统要求**：Android 8.0+ (`minSdk = 26`, `targetSdk = 35`)
+## 播放与曲库
+
+- **发现**以方形唱片封面为中心。上下滑动切歌，轻点封面查看逐行歌词，双击收藏。封面下方可以拖动进度、切歌或打开队列。直播电台显示直播状态。
+- **曲库**可以按来源查找歌曲，管理收藏、歌单和最近播放，筛选手机音乐文件夹。切换到曲库或「我的」后，底部保留正在播放的歌曲、播放按钮和队列入口。
+- **我的**集中管理账号、外观、播放偏好和私有音源。默认主题采用炭黑、暖白和落日橙，也可以选择其他配色或纯黑背景。
+- **歌词**支持同名 LRC 文件、在线匹配和手动搜索，可调整单曲时间偏移，切换繁简显示。
+- **通勤播放**支持睡眠定时、音效和音质选择、锁屏控制、网络播放缓存，以及按设置恢复上次播放。在线曲目的可用性和音质取决于音源。
+
+## 从旧版升级
+
+已安装项目正式版的用户可直接覆盖安装。收藏和歌单沿用原来的数据库。1.5.0 及更早版本可能只记录了曲目 ID，旧条目重新出现在相应音源后会补齐歌曲信息。
+
+本机账号在设备上验证。「体验演示」使用 DummyJSON 的公开演示账号，私有音源凭据由 Android Keystore 保护。
 
 ## 本地构建
 
-1. 安装 **JDK 17** 与 **Android SDK Platform 35 / Build-Tools 35.0.0**。
-2. 在项目根目录执行：
+安装 JDK 17、Android SDK Platform 35 和 Build-Tools 35.0.0。在项目根目录运行以下命令（Windows 使用 `gradlew.bat`）。
 
-```bash
-# 编译 Debug 测试包
-./gradlew testDebugUnitTest assembleDebug
-
-# 编译 Release 正式压缩包（若配置了本地 keystore.properties 则自动使用正式签名）
-./gradlew testReleaseUnitTest assembleRelease
+```sh
+./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
 ```
 
-> 如需使用自己的正式签名，可在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略，不会提交到仓库）：
-> ```properties
-> storeFile=keystore/your-release.jks
-> storePassword=your_store_password
-> keyAlias=your_key_alias
-> keyPassword=your_key_password
-> ```
+APK 位于 `app/build/outputs/apk/release/`。发布自己的签名版本时，在本机的 `keystore.properties` 配置 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。缺少正式签名文件时，项目会使用调试签名。
+
+应用使用 Kotlin、Jetpack Compose、Media3、Room 和 Preferences DataStore。

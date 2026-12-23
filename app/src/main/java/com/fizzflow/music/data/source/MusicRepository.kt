@@ -7,6 +7,7 @@ import com.fizzflow.music.data.local.FizzFlowDao
 import com.fizzflow.music.data.local.PlaylistEntity
 import com.fizzflow.music.data.local.PlaylistSongCrossRef
 import com.fizzflow.music.data.local.RecentPlayEntity
+import com.fizzflow.music.data.local.SavedSongEntity
 import com.fizzflow.music.data.recommendation.TasteSignalType
 import com.fizzflow.music.model.CustomSourceConfig
 import com.fizzflow.music.model.ListeningScene
@@ -14,6 +15,7 @@ import com.fizzflow.music.model.Playlist
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.SourceType
 import com.fizzflow.music.model.SubsonicConfig
+import com.fizzflow.music.model.UserPreferences
 import com.fizzflow.music.model.WebDavConfig
 import com.fizzflow.music.util.ChineseTextNormalizer
 import kotlinx.coroutines.flow.Flow
@@ -41,6 +43,61 @@ class MusicRepository(
     val favoriteIdsFlow: Flow<Set<String>> = dao.observeFavoriteIds().map { it.toSet() }
 
     val recentSongIdsFlow: Flow<List<String>> = dao.observeRecentSongIds()
+
+    private val bundledSongsById by lazy {
+        (loadOfflineFallbackSongs() + loadCuratedRadioStations()).associateBy { it.id }
+    }
+    val savedSongsFlow = dao.observeSavedSongs().map { rows ->
+        rows.associate { it.song.id to restoreBundledResources(it.song, bundledSongsById) }
+    }
+    val missingSavedSongIdsFlow = dao.observeMissingSongIds()
+
+    suspend fun restoreSavedSong(songId: String, preferences: UserPreferences): Song? =
+        dao.getSavedSong(songId)?.song?.let { resolveLibrarySong(it, preferences) }
+
+    suspend fun resolveLibrarySong(song: Song, preferences: UserPreferences): Song? =
+        resolveLibrarySongs(listOf(song), preferences)[song.id]
+
+    suspend fun resolveLibrarySongs(songs: List<Song>, preferences: UserPreferences): Map<String, Song> {
+        val eligible = songs.filter { canUseSavedSource(it, preferences) }
+            .map { restoreBundledResources(it, bundledSongsById) }
+        val result = eligible.filter { it.mediaUri.isNotBlank() }.associateBy { it.id }.toMutableMap()
+        val missing = eligible.filter { it.mediaUri.isBlank() }.groupBy { it.sourceType }
+        for ((type, group) in missing) {
+            if (type == SourceType.COVER_FULL) {
+                result.putAll(resolveCoverSongs(group))
+                continue
+            }
+            val config = preferences.customSourceConfig
+            val catalog = when (type) {
+                SourceType.LOCAL -> localSource.loadSongs()
+                SourceType.DEMO -> loadOfflineFallbackSongs()
+                SourceType.WEBDAV -> loadWebDavSongs(preferences.webDavConfig).getOrDefault(emptyList())
+                SourceType.SUBSONIC -> loadSubsonicSongs(preferences.subsonicConfig).getOrDefault(emptyList())
+                SourceType.CUSTOM_SOURCE -> if (config.hasPlaylist) loadCustomPlaylistSongs(config).getOrDefault(emptyList()) else emptyList()
+                else -> emptyList()
+            }
+            for (song in group) {
+                val fromCatalog = matchSavedSong(song, catalog)
+                val match = fromCatalog ?: run {
+                    val term = "${song.title} ${song.artist}"
+                    val hits = when (type) {
+                        SourceType.CUSTOM_SOURCE -> if (config.hasSearchApi) searchCustomFullSong(config, term).getOrDefault(emptyList()) else emptyList()
+                        SourceType.ONLINE_POP -> hitPopSource.searchSongs(term).getOrDefault(emptyList())
+                        SourceType.RADIO -> radioSource.searchStations(song.title, null).getOrDefault(emptyList())
+                        else -> emptyList()
+                    }
+                    matchSavedSong(song, hits)
+                }
+                if (match != null) result[song.id] = match
+            }
+        }
+        return result
+    }
+
+    suspend fun backfillSavedSongs(songs: List<Song>) {
+        if (songs.isNotEmpty()) dao.backfillSongs(songs.map { SavedSongEntity.from(it) })
+    }
 
     val dislikedSongsFlow: Flow<List<DislikedSongEntity>> = dao.observeDislikedSongs()
 
@@ -78,8 +135,12 @@ class MusicRepository(
     suspend fun fetchFreshCoverBatch(perFeedLimit: Int = 10): Result<List<Song>> =
         coverFullSongSource.fetchFreshCoverBatch(perFeedLimit)
 
-    suspend fun fetchSceneSongs(scene: ListeningScene): Result<List<Song>> =
-        hitPopSource.fetchByScene(scene)
+    suspend fun resolveCoverSong(saved: Song): Song? = coverFullSongSource.resolveSavedSong(saved)
+
+    suspend fun resolveCoverSongs(saved: List<Song>): Map<String, Song> = coverFullSongSource.resolveSavedSongs(saved)
+
+    suspend fun fetchSceneSongs(scene: ListeningScene, onlyFullTracks: Boolean): Result<List<Song>> =
+        if (onlyFullTracks) fallbackOpenPopSource.fetchByScene(scene) else hitPopSource.fetchByScene(scene)
 
     suspend fun searchOnlinePopSongs(
         keyword: String,
@@ -122,6 +183,9 @@ class MusicRepository(
     suspend fun loadCustomPlaylistSongs(config: CustomSourceConfig): Result<List<Song>> =
         customSource.loadPlaylistFeed(config)
 
+    suspend fun checkCustomSource(config: CustomSourceConfig): CustomMusicSource.CheckedSource =
+        customSource.checkConfig(config)
+
     suspend fun searchCustomFullSong(config: CustomSourceConfig, query: String): Result<List<Song>> =
         customSource.searchCustomApi(config, query)
 
@@ -147,16 +211,16 @@ class MusicRepository(
     suspend fun loadSubsonicSongs(config: SubsonicConfig): Result<List<Song>> =
         subsonicSource.loadSongs(config)
 
-    suspend fun toggleFavorite(songId: String, currentlyFavorite: Boolean) {
+    suspend fun toggleFavorite(songId: String, currentlyFavorite: Boolean, song: Song?) {
         if (currentlyFavorite) {
-            dao.removeFavorite(songId)
+            dao.deleteFavoriteAndClean(songId)
         } else {
-            dao.addFavorite(FavoriteEntity(songId = songId))
+            ensureFavorite(songId, song)
         }
     }
 
-    suspend fun ensureFavorite(songId: String) {
-        dao.addFavorite(FavoriteEntity(songId = songId))
+    suspend fun ensureFavorite(songId: String, song: Song?) {
+        dao.saveFavorite(FavoriteEntity(songId), song?.let { SavedSongEntity.from(it) })
     }
 
     suspend fun createPlaylist(name: String): Long? {
@@ -172,19 +236,19 @@ class MusicRepository(
     }
 
     suspend fun deletePlaylist(playlistId: Long) {
-        dao.deletePlaylist(playlistId)
+        dao.deletePlaylistAndClean(playlistId)
     }
 
-    suspend fun addSongToPlaylist(playlistId: Long, songId: String) {
-        dao.addSongToPlaylist(PlaylistSongCrossRef(playlistId = playlistId, songId = songId))
+    suspend fun addSongToPlaylist(playlistId: Long, songId: String, song: Song?) {
+        dao.savePlaylistSong(PlaylistSongCrossRef(playlistId, songId), song?.let { SavedSongEntity.from(it) })
     }
 
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: String) {
-        dao.removeSongFromPlaylist(playlistId, songId)
+        dao.deletePlaylistSongAndClean(playlistId, songId)
     }
 
-    suspend fun recordRecentPlay(songId: String) {
-        dao.recordRecentPlay(RecentPlayEntity(songId = songId))
+    suspend fun recordRecentPlay(song: Song) {
+        dao.saveRecentPlay(RecentPlayEntity(song.id), SavedSongEntity.from(song))
     }
 
     suspend fun dislikeSong(song: Song) {
@@ -197,7 +261,7 @@ class MusicRepository(
                 canonicalKey = canonical
             )
         )
-        dao.removeFavorite(song.id)
+        dao.deleteFavoriteAndClean(song.id)
         recordTasteSignal(song.artist, TasteSignalType.DISLIKE)
     }
 
@@ -238,6 +302,46 @@ class MusicRepository(
     }
 
     companion object {
+        internal fun restoreBundledResources(saved: Song, bundled: Map<String, Song>): Song {
+            val current = bundled[saved.id]
+            if (current != null && current.sourceType == saved.sourceType) return current
+            val staleMedia = SavedSongEntity.isNumericResourceUri(saved.mediaUri)
+            val staleArt = SavedSongEntity.isNumericResourceUri(saved.artworkUri)
+            if (!staleMedia && !staleArt) return saved
+            return saved.copy(
+                mediaUri = if (staleMedia) "" else saved.mediaUri,
+                artworkUri = if (staleArt) null else saved.artworkUri
+            )
+        }
+
+        internal fun canUseSavedSource(song: Song, preferences: UserPreferences): Boolean = when (song.sourceType) {
+            SourceType.CUSTOM_SOURCE -> preferences.customSourceConfig.enabled
+            SourceType.DEMO -> preferences.showDemoTracks
+            SourceType.WEBDAV -> preferences.webDavConfig.isConfigured
+            SourceType.SUBSONIC -> preferences.subsonicConfig.isConfigured
+            else -> true
+        }
+
+        internal fun matchSavedSong(saved: Song, catalog: List<Song>): Song? {
+            val matches = catalog.filter {
+                it.sourceType == saved.sourceType && it.title == saved.title && it.artist == saved.artist &&
+                    it.isPreviewClip == saved.isPreviewClip && it.mediaUri.isNotBlank()
+            }
+            val current = matches.firstOrNull { it.id == saved.id }
+                ?: matches.singleOrNull()?.takeIf { saved.sourceType == SourceType.CUSTOM_SOURCE && it.album == saved.album }
+            return current?.copy(id = saved.id)
+        }
+
+        fun filterPlayableSongs(songs: List<Song>, preferences: UserPreferences): List<Song> =
+            songs.filter { song ->
+                (!preferences.onlyFullTracks || !song.isPreviewClip) &&
+                    (song.sourceType != SourceType.DEMO || preferences.showDemoTracks) &&
+                    (song.sourceType != SourceType.LOCAL || isIncludedLocalSong(song, preferences.minDurationSec, preferences.excludedFolders))
+            }
+
+        private fun isIncludedLocalSong(song: Song, minDurationSec: Int, excludedFolders: Set<String>): Boolean =
+            song.durationMs >= minDurationSec.coerceAtLeast(0) * 1000L && song.folderName !in excludedFolders
+
         fun filterVisibleSongs(
             localSongs: List<Song>,
             demoSongs: List<Song>,
@@ -246,10 +350,7 @@ class MusicRepository(
             excludedFolders: Set<String>,
             cloudSongs: List<Song> = emptyList()
         ): List<Song> {
-            val minDurationMs = minDurationSec.coerceAtLeast(0) * 1000L
-            val filteredLocal = localSongs.filter { song ->
-                song.durationMs >= minDurationMs && !excludedFolders.contains(song.folderName)
-            }
+            val filteredLocal = localSongs.filter { isIncludedLocalSong(it, minDurationSec, excludedFolders) }
             val includedDemo = if (showDemoTracks) demoSongs else emptyList()
             return cloudSongs + filteredLocal + includedDemo
         }

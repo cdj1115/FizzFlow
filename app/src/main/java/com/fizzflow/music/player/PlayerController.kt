@@ -14,10 +14,12 @@ import com.fizzflow.music.model.AudioQualityTier
 import com.fizzflow.music.model.PlaybackRepeatMode
 import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Song
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,7 +53,6 @@ data class PlaybackSnapshot(
 class PlayerController(
     private val context: Context,
     private val onSongChanged: (Song) -> Unit,
-    private val onSaveProgress: (songId: String, positionMs: Long) -> Unit,
     private val onPlaybackError: (String) -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -63,7 +64,7 @@ class PlayerController(
     private var progressJob: Job? = null
     private var fadeJob: Job? = null
     private var retryJob: Job? = null
-    private var lastPersistedMs: Long = 0L
+    private val connectionReady = CompletableDeferred<Boolean>()
 
     private var smoothFadeEnabled: Boolean = true
     private var activeVibePreset: PlaybackVibePreset = PlaybackVibePreset.ORIGINAL
@@ -90,7 +91,6 @@ class PlayerController(
                 startProgressLoop()
             } else {
                 stopProgressLoop()
-                persistCurrentProgress()
             }
         }
 
@@ -99,12 +99,7 @@ class PlayerController(
             _state.update { it.copy(liveNowPlayingTitle = null) }
             syncIndexAndDuration()
             applyPlaybackParameters()
-            _state.value.currentSong?.let { song ->
-                onSongChanged(song)
-                if (!song.isLiveStream) {
-                    onSaveProgress(song.id, 0L)
-                }
-            }
+            _state.value.currentSong?.takeIf { it.id == mediaItem?.mediaId }?.let(onSongChanged)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -186,20 +181,36 @@ class PlayerController(
                 applyRepeatModeToPlayer(_state.value.repeatMode)
                 applyQualityTrackParams(built)
                 applyPlaybackParameters()
+                if (pendingQueue == null && built.mediaItemCount > 0) {
+                    val retained = PlaybackSessionBridge.queue
+                    if (retained.size == built.mediaItemCount &&
+                        retained.indices.all { retained[it].id == built.getMediaItemAt(it).mediaId }) {
+                        _state.update { it.copy(queue = retained, queueVersion = it.queueVersion + 1) }
+                        syncIndexAndDuration()
+                        _state.value.currentSong?.let(onSongChanged)
+                        if (built.isPlaying) startProgressLoop()
+                    }
+                }
                 _state.update { it.copy(isConnected = true) }
 
                 pendingQueue?.let { (songs, startIndex, posAndAutoPlay) ->
-                    pendingQueue = null
                     setQueue(
                         songs = songs,
                         startIndex = startIndex,
                         startPositionMs = posAndAutoPlay.first,
                         autoPlay = posAndAutoPlay.second
                     )
+                    pendingQueue = null
                 }
-            }
+            }.onSuccess { connectionReady.complete(true) }
+                .onFailure {
+                    connectionReady.complete(false)
+                    if (scope.isActive) onPlaybackError("无法连接后台播放器，请重新打开应用")
+                }
         }
     }
+
+    suspend fun awaitConnection(): Boolean = connectionReady.await()
 
     fun setQueue(
         songs: List<Song>,
@@ -208,6 +219,8 @@ class PlayerController(
         autoPlay: Boolean = true
     ) {
         if (songs.isEmpty()) {
+            pendingQueue = null
+            PlaybackSessionBridge.queue = emptyList()
             controller?.clearMediaItems()
             _state.update {
                 it.copy(
@@ -246,6 +259,7 @@ class PlayerController(
         lastPushedMetadataKey = null
         retryJob?.cancel()
         val mediaItems = songs.map { it.toMediaItem() }
+        PlaybackSessionBridge.queue = songs
         ctrl.setMediaItems(mediaItems, safeIndex, safeStartPos)
         applyPlaybackParametersForSong(targetSong)
         ctrl.prepare()
@@ -264,7 +278,8 @@ class PlayerController(
                 isPlaying = autoPlay,
                 isBuffering = autoPlay && targetSong.mediaUri.startsWith("http", ignoreCase = true),
                 liveNowPlayingTitle = null,
-                queueVersion = it.queueVersion + 1
+                // Connecting activates the same logical queue that the UI already received.
+                queueVersion = if (pendingQueue?.first === songs) it.queueVersion else it.queueVersion + 1
             )
         }
         onSongChanged(targetSong)
@@ -277,14 +292,7 @@ class PlayerController(
         val target = current.queue[index]
         val ctrl = controller
         if (ctrl == null) {
-            _state.update {
-                it.copy(
-                    currentIndex = index,
-                    positionMs = 0L,
-                    durationMs = target.durationMs,
-                    liveNowPlayingTitle = null
-                )
-            }
+            setQueue(current.queue, index, autoPlay = autoPlay)
             return
         }
         lastPushedMetadataKey = null
@@ -309,6 +317,45 @@ class PlayerController(
             )
         }
         onSongChanged(target)
+    }
+
+    fun appendToQueue(songs: List<Song>) {
+        val ctrl = controller ?: return
+        val queue = _state.value.queue
+        val known = queue.mapTo(mutableSetOf()) { it.id }
+        val appended = songs.filter { known.add(it.id) }
+        if (appended.isEmpty()) return
+        val updated = queue + appended
+        PlaybackSessionBridge.queue = updated
+        ctrl.addMediaItems(appended.map { it.toMediaItem() })
+        _state.update { it.copy(queue = updated, queueVersion = it.queueVersion + 1) }
+    }
+
+    fun mergeRestoredLibraryQueue(expected: PlaybackSnapshot, restoredQueue: List<Song>): Boolean {
+        val current = _state.value
+        val merge = current.planLibraryQueueMerge(expected, restoredQueue) ?: return false
+        if (merge.insertions.isEmpty()) return true
+        val ctrl = controller
+        if (ctrl == null) {
+            val pending = pendingQueue ?: return false
+            pendingQueue = Triple(merge.playback.queue, merge.playback.currentIndex, pending.third)
+        } else {
+            val sameTimeline = ctrl.mediaItemCount == current.queue.size &&
+                current.queue.indices.all { ctrl.getMediaItemAt(it).mediaId == current.queue[it].id }
+            if (!sameTimeline || !ctrl.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return false
+            for ((index, songs) in merge.insertions) {
+                ctrl.addMediaItems(index, songs.map { it.toMediaItem() })
+            }
+            PlaybackSessionBridge.queue = merge.playback.queue
+        }
+        _state.update {
+            it.copy(
+                queue = merge.playback.queue,
+                currentIndex = merge.playback.currentIndex,
+                queueVersion = merge.playback.queueVersion
+            )
+        }
+        return true
     }
 
     fun togglePlayPause() {
@@ -479,7 +526,12 @@ class PlayerController(
         if (idx < 0) return
         val newQueue = snap.queue.toMutableList().apply { set(idx, upgraded) }
         val ctrl = controller
-        if (ctrl != null && idx < ctrl.mediaItemCount) {
+        if (ctrl == null) {
+            setQueue(newQueue, snap.currentIndex, snap.positionMs, pendingQueue?.third?.second == true)
+            return
+        }
+        PlaybackSessionBridge.queue = newQueue
+        if (idx < ctrl.mediaItemCount) {
             val wasPlaying = ctrl.isPlaying || ctrl.playWhenReady
             ctrl.replaceMediaItem(idx, upgraded.toMediaItem())
             if (idx == snap.currentIndex) {
@@ -504,6 +556,8 @@ class PlayerController(
         val ctrl = controller
 
         if (snap.queue.size <= 1) {
+            pendingQueue = null
+            PlaybackSessionBridge.queue = emptyList()
             ctrl?.clearMediaItems()
             _state.update {
                 it.copy(
@@ -527,8 +581,13 @@ class PlayerController(
             else -> snap.currentIndex.coerceIn(0, newQueue.lastIndex)
         }
         val nextSong = newQueue[newCurrentIndex]
+        if (ctrl == null) {
+            setQueue(newQueue, newCurrentIndex, if (wasCurrent) 0L else snap.positionMs, pendingQueue?.third?.second == true)
+            return
+        }
+        PlaybackSessionBridge.queue = newQueue
 
-        if (ctrl != null && index < ctrl.mediaItemCount) {
+        if (index < ctrl.mediaItemCount) {
             val shouldContinuePlay = ctrl.isPlaying || ctrl.playWhenReady
             ctrl.removeMediaItem(index)
             if (wasCurrent && ctrl.mediaItemCount > 0) {
@@ -562,7 +621,6 @@ class PlayerController(
         val clamped = positionMs.coerceAtLeast(0L)
         ctrl.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
-        persistCurrentProgress()
     }
 
     fun next() {
@@ -649,11 +707,6 @@ class PlayerController(
                     val dur = ctrl.duration.takeIf { it > 0L } ?: _state.value.durationMs
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
 
-                    val now = System.currentTimeMillis()
-                    if (now - lastPersistedMs > 5_000L) {
-                        lastPersistedMs = now
-                        persistCurrentProgress()
-                    }
                 }
                 delay(250L)
             }
@@ -665,18 +718,12 @@ class PlayerController(
         progressJob = null
     }
 
-    private fun persistCurrentProgress() {
-        val song = _state.value.currentSong ?: return
-        if (song.isLiveStream) return
-        val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
-        onSaveProgress(song.id, pos)
-    }
-
     fun release() {
         fadeJob?.cancel()
         retryJob?.cancel()
         stopProgressLoop()
-        persistCurrentProgress()
+        connectionReady.complete(false)
+        scope.cancel()
         controller?.removeListener(playerListener)
         controller?.release()
         controller = null

@@ -10,13 +10,13 @@ enum class ThemePreset(
     val secondaryArgb: Long,
     val backgroundArgb: Long
 ) {
-    YUNXI_TIDE(
-        id = "yunxi_tide",
-        displayName = "云汐幻彩",
-        subtitle = "珊瑚暮紫 × 潮汐流光 · 招牌主题",
-        primaryArgb = 0xFFFF6B9D,
-        secondaryArgb = 0xFF06D6A0,
-        backgroundArgb = 0xFF070B16
+    SUNSET(
+        id = "sunset",
+        displayName = "落日橙",
+        subtitle = "炭黑与暖白",
+        primaryArgb = 0xFFFF8352,
+        secondaryArgb = 0xFFE2B89F,
+        backgroundArgb = 0xFF151513
     ),
     SODA_AURORA(
         id = "soda_aurora",
@@ -52,7 +52,8 @@ enum class ThemePreset(
     );
 
     companion object {
-        fun fromId(id: String?): ThemePreset = entries.firstOrNull { it.id == id } ?: YUNXI_TIDE
+        // Old default theme IDs and first launches both use the current brand palette.
+        fun fromId(id: String?): ThemePreset = entries.firstOrNull { it.id == id } ?: SUNSET
     }
 }
 
@@ -74,7 +75,7 @@ enum class PlaybackRepeatMode(val id: String, val label: String) {
 
 enum class LoginProvider(val id: String, val label: String, val brandColorArgb: Long) {
     GITHUB("github", "GitHub", 0xFF8B5CF6),
-    JWT_ACCOUNT("jwt_account", "云汐账号", 0xFF06D6A0),
+    JWT_ACCOUNT("jwt_account", "沿听账号", 0xFFFF8352),
     WECHAT("wechat", "微信", 0xFF07C160),
     QQ("qq", "QQ", 0xFF12B7F5),
     PHONE("phone", "手机号", 0xFF00F5B8);
@@ -142,7 +143,7 @@ enum class AvatarPreset(val id: String, val label: String) {
     GOLDEN_ROOFTOP("golden_rooftop", "天台夕阳"),
     MIDNIGHT_NEON("midnight_neon", "霓虹雨夜"),
     WARM_CAFE("warm_cafe", "暖阳咖啡"),
-    FIZZ_LOGO("fizz_logo", "云汐流光");
+    FIZZ_LOGO("fizz_logo", "沿听标志");
 
     companion object {
         fun fromId(id: String?): AvatarPreset = entries.firstOrNull { it.id == id } ?: METRO_DUSK
@@ -299,7 +300,7 @@ data class UserPreferences(
     val customTagline: String = "无广告 · 只属于你的通勤声场",
     val avatarPreset: AvatarPreset = AvatarPreset.METRO_DUSK,
     val customAvatarPath: String? = null,
-    val themePreset: ThemePreset = ThemePreset.YUNXI_TIDE,
+    val themePreset: ThemePreset = ThemePreset.SUNSET,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.AURORA_DARK,
     val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.PURE,
     val playbackVibePreset: PlaybackVibePreset = PlaybackVibePreset.ORIGINAL,

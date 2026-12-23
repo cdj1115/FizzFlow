@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">云汐音乐</string>
+    <string name="app_name">沿听</string>
+    <color name="yanting_orange">#FF8352</color>
+    <color name="yanting_ink">#151513</color>
 </resources>

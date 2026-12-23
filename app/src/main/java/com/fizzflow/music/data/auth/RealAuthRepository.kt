@@ -22,16 +22,17 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * 开源拟真 + 真实联网认证仓库：
  * 1. GitHub REST API 直连登录（输入用户名拉取真实公开资料/头像；填 PAT 时走 /user 校验 Token）
- * 2. 云汐本地加密账号（Room + PBKDF2-HMAC-SHA256 加盐哈希 + 签发 3 段式 HMAC-SHA256 JWT）
+ * 2. 沿听本地加密账号（Room + PBKDF2-HMAC-SHA256 加盐哈希 + 签发 3 段式 HMAC-SHA256 JWT）
  *    并兼容 DummyJSON 开源 JWT 体验接口（emilys / emilyspass -> POST /auth/login + GET /auth/me）
  * 3. QQ 真实高清头像直连预览（q1.qlogo.cn）+ 图形算式校验
  */
-class RealAuthRepository(private val dao: FizzFlowDao) {
-
-    private val httpClient = OkHttpClient.Builder()
+class RealAuthRepository(
+    private val dao: FizzFlowDao,
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
+) {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -55,7 +56,7 @@ class RealAuthRepository(private val dao: FizzFlowDao) {
                 val builder = Request.Builder()
                     .url(url)
                     .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "YunXiMusic/1.5")
+                    .header("User-Agent", "Yanting/1.6")
                 if (cleanPat.isNotEmpty()) {
                     builder.header("Authorization", "Bearer $cleanPat")
                 }
@@ -93,7 +94,7 @@ class RealAuthRepository(private val dao: FizzFlowDao) {
         }
 
     /**
-     * 注册云汐本地加密账号（Room + PBKDF2-HMAC-SHA256 12,000 次迭代 + 随机 16B 盐值）。
+     * 注册沿听本地加密账号（Room + PBKDF2-HMAC-SHA256 12,000 次迭代 + 随机 16B 盐值）。
      */
     suspend fun registerLocalJwtAccount(
         username: String,
@@ -140,7 +141,7 @@ class RealAuthRepository(private val dao: FizzFlowDao) {
     }
 
     /**
-     * 登录云汐账号：先核验本地 Room PBKDF2 账密，若不存在则自动尝试 DummyJSON 开源 JWT 接口（支持 emilys / emilyspass）。
+     * 沿听账号只在当前设备上验证。
      */
     suspend fun loginWithJwtAccount(username: String, password: String): Result<UserAccount> =
         withContext(Dispatchers.IO) {
@@ -149,48 +150,46 @@ class RealAuthRepository(private val dao: FizzFlowDao) {
                 return@withContext Result.failure(IllegalArgumentException("请输入账号和密码"))
             }
 
-            // 1. 优先校验本地加密账号
-            val localEntity = dao.getRegisteredAccount(cleanUser)
-            if (localEntity != null) {
+            runCatching {
+                val localEntity = dao.getRegisteredAccount(cleanUser)
+                    ?: throw IllegalArgumentException("本机没有这个账号，请核对用户名或注册")
                 val saltBytes = Base64.getDecoder().decode(localEntity.saltBase64)
                 val computed = hashPasswordPbkdf2(password, saltBytes)
-                if (computed != localEntity.passwordHashBase64) {
-                    return@withContext Result.failure(IllegalArgumentException("密码不正确，请重试"))
-                }
+                require(computed == localEntity.passwordHashBase64) { "密码不正确，请重试" }
                 val jwt = issueLocalJwt(localEntity.username, localEntity.nickname)
-                return@withContext Result.success(
-                    UserAccount(
-                        isLoggedIn = true,
-                        provider = LoginProvider.JWT_ACCOUNT,
-                        accountName = localEntity.nickname,
-                        maskedIdentifier = "@${localEntity.username} · 本地加密",
-                        loginTimestampMs = System.currentTimeMillis(),
-                        authTokenSummary = "本地 JWT · ${jwt.take(18)}…"
-                    )
+                UserAccount(
+                    isLoggedIn = true,
+                    provider = LoginProvider.JWT_ACCOUNT,
+                    accountName = localEntity.nickname,
+                    maskedIdentifier = "@${localEntity.username} · 本地加密",
+                    loginTimestampMs = System.currentTimeMillis(),
+                    authTokenSummary = "本地 JWT · ${jwt.take(18)}…"
                 )
             }
-
-            // 2. 尝试 DummyJSON 开源 JWT 体验接口（如 emilys / emilyspass）
-            loginWithDummyJson(username.trim(), password)
         }
 
-    private fun loginWithDummyJson(username: String, password: String): Result<UserAccount> = runCatching {
+    suspend fun loginWithDemoAccount(): Result<UserAccount> = withContext(Dispatchers.IO) {
+        runCatching { requestDemoAccount() }
+    }
+
+    private fun requestDemoAccount(): UserAccount {
+        val username = "emilys"
         val payload = JSONObject().apply {
             put("username", username)
-            put("password", password)
+            put("password", "emilyspass")
             put("expiresInMins", 120)
         }.toString()
 
         val loginReq = Request.Builder()
             .url("https://dummyjson.com/auth/login")
             .header("Content-Type", "application/json")
-            .header("User-Agent", "YunXiMusic/1.5")
+            .header("User-Agent", "Yanting/1.6")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
 
         val loginJson = httpClient.newCall(loginReq).execute().use { resp ->
             if (!resp.isSuccessful) {
-                error("账号或密码不正确（若体验开源 JWT，可填 emilys / emilyspass）")
+                error("演示账号暂时无法连接（HTTP ${resp.code}）")
             }
             JSONObject(resp.body?.string().orEmpty())
         }
@@ -220,7 +219,7 @@ class RealAuthRepository(private val dao: FizzFlowDao) {
             }
         }
 
-        UserAccount(
+        return UserAccount(
             isLoggedIn = true,
             provider = LoginProvider.JWT_ACCOUNT,
             accountName = fullName,

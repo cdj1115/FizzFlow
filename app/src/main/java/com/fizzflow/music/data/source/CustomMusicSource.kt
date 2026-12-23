@@ -22,11 +22,31 @@ import java.util.concurrent.TimeUnit
  */
 class CustomMusicSource {
 
+    data class CheckedSource(val songs: List<Song>, val summary: String)
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    suspend fun checkConfig(config: CustomSourceConfig): CheckedSource {
+        if (!config.enabled) return CheckedSource(emptyList(), "已关闭自定义音源")
+        require(config.isConfigured) { "请填写有效的歌单地址或包含 {query} 的搜索接口" }
+        val messages = mutableListOf<String>()
+        if (config.searchApiTemplate.isNotBlank()) {
+            require(config.hasSearchApi) { "搜索接口模板需包含 {query} 占位符" }
+            val hits = searchCustomApi(config, "晴天").getOrThrow()
+            messages.add("搜索接口连通（测试命中 ${hits.size} 首）")
+        }
+        val songs = if (config.hasPlaylist) {
+            val playlist = loadPlaylistFeed(config).getOrThrow()
+            require(playlist.isNotEmpty()) { "歌单中未找到可播放的音频链接" }
+            messages.add("已导入 ${playlist.size} 首全曲")
+            playlist
+        } else emptyList()
+        return CheckedSource(songs, messages.joinToString("；"))
+    }
 
     suspend fun loadPlaylistFeed(
         config: CustomSourceConfig,
@@ -189,7 +209,7 @@ class CustomMusicSource {
             fallbackCovers: List<String> = emptyList()
         ): List<Song> {
             val trimmed = jsonText.trim()
-            if (trimmed.isEmpty()) return emptyList()
+            require(trimmed.isNotEmpty()) { "JSON 响应为空" }
 
             val array: JSONArray = if (trimmed.startsWith("[")) {
                 JSONArray(trimmed)
@@ -206,7 +226,7 @@ class CustomMusicSource {
                     ?: nestedData?.optJSONArray("list")
                     ?: nestedData?.optJSONArray("tracks")
                     ?: nestedData?.optJSONArray("items")
-                    ?: return emptyList()
+                    ?: throw IllegalArgumentException("JSON 响应缺少歌曲列表")
             }
 
             val result = mutableListOf<Song>()

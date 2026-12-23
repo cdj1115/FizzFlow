@@ -6,6 +6,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -104,7 +107,7 @@ fun LyricsView(
                 ) {
                     CircularProgressIndicator(color = accentColor, modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("正在智能匹配在线同步歌词...", color = FizzTextSecondary, fontSize = 13.sp)
+                    Text("正在查找歌词…", color = FizzTextSecondary, fontSize = 13.sp)
                 }
             }
 
@@ -123,14 +126,14 @@ fun LyricsView(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "暂未自动匹配到该曲歌词",
+                        text = "暂无匹配歌词",
                         color = FizzTextPrimary,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "可点击下方在线搜词绑定（绑定后永久缓存），或在本地音频同目录放置 .lrc 文件",
+                        text = "可以搜索歌词，或把同名 .lrc 文件放在本地歌曲所在文件夹。",
                         color = FizzTextMuted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -141,13 +144,13 @@ fun LyricsView(
                         onClick = onOpenLyricsSearch,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentColor,
-                            contentColor = Color(0xFF041014)
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(18.dp)
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("在线搜索并绑定歌词", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("搜索歌词", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
@@ -207,9 +210,9 @@ fun LyricsView(
                             )
                             val color by animateColorAsState(
                                 targetValue = when {
-                                    isActive -> FizzTextPrimary
+                                    isActive -> accentColor
                                     !line.isTimed -> FizzTextPrimary.copy(alpha = 0.78f)
-                                    else -> Color.White.copy(alpha = 0.40f)
+                                    else -> FizzTextSecondary
                                 },
                                 animationSpec = tween(260),
                                 label = "lyricColor"
@@ -245,86 +248,45 @@ fun LyricsView(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // 底部独立操作胶囊：歌词来源 + ±0.5s 时间轴微调 + 实时「简体/原繁」切换 + 「换歌词」
                     Row(
                         modifier = Modifier
                             .padding(bottom = 8.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xBD0A0F18))
-                            .border(1.dp, FizzGlassBorder, RoundedCornerShape(16.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasTimedLyrics) {
-                            Text(
-                                text = "-0.5s",
-                                color = FizzTextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { onAdjustLyricOffset(-500L) }
-                            )
+                            LyricAction("−0.5 秒", "歌词延后半秒", FizzTextSecondary) { onAdjustLyricOffset(-500L) }
                             if (lyricOffsetMs != 0L) {
-                                Text(
-                                    text = " ${if (lyricOffsetMs > 0) "+" else ""}${"%.1f".format(lyricOffsetMs / 1000.0)}s ",
-                                    color = accentColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clickable { onAdjustLyricOffset(0L) }
-                                )
-                            } else {
-                                Text(
-                                    text = " · ",
-                                    color = FizzTextMuted.copy(alpha = 0.6f),
-                                    fontSize = 11.sp
-                                )
+                                val offset = "%+.1f 秒".format(lyricOffsetMs / 1000.0)
+                                LyricAction(offset, "当前偏移 $offset，点按归零", accentColor) { onAdjustLyricOffset(0L) }
                             }
-                            Text(
-                                text = "+0.5s",
-                                color = FizzTextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { onAdjustLyricOffset(500L) }
-                            )
-                            Text(
-                                text = "  ·  ",
-                                color = FizzTextMuted.copy(alpha = 0.6f),
-                                fontSize = 11.sp
-                            )
-                        } else {
-                            Text(
-                                text = lyricsSourceLabel ?: "歌词",
-                                color = FizzTextMuted,
-                                fontSize = 11.sp
-                            )
-                            Text(
-                                text = "  ·  ",
-                                color = FizzTextMuted.copy(alpha = 0.6f),
-                                fontSize = 11.sp
-                            )
+                            LyricAction("+0.5 秒", "歌词提前半秒", FizzTextSecondary) { onAdjustLyricOffset(500L) }
+                        } else if (!lyricsSourceLabel.isNullOrBlank()) {
+                            Text(lyricsSourceLabel, color = FizzTextMuted, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
                         }
-                        Text(
-                            text = if (simplifyChinese) "简体" else "原繁",
-                            color = accentColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable(onClick = onToggleSimplifyChinese)
-                        )
-                        Text(
-                            text = "  ·  ",
-                            color = FizzTextMuted.copy(alpha = 0.6f),
-                            fontSize = 11.sp
-                        )
-                        Text(
-                            text = "换歌词",
-                            color = accentColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable(onClick = onOpenLyricsSearch)
-                        )
+                        LyricAction(if (simplifyChinese) "简体" else "原文", "切换歌词字形", accentColor, onToggleSimplifyChinese)
+                        LyricAction("换歌词", "搜索替换歌词", accentColor, onOpenLyricsSearch)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LyricAction(label: String, actionLabel: String, color: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = actionLabel, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -353,7 +315,7 @@ fun LyricsSearchSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -362,8 +324,8 @@ fun LyricsSearchSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 30.dp)
         ) {
-            Text("在线搜索并绑定歌词", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
-            Text("输入歌名或歌手，点选后将永久缓存给当前歌曲", color = FizzTextMuted, fontSize = 12.sp)
+            Text("搜索歌词", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
+            Text("输入歌名或歌手，选择结果即可保存到当前歌曲。", color = FizzTextMuted, fontSize = 12.sp)
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(
@@ -383,7 +345,7 @@ fun LyricsSearchSheet(
                 )
                 Button(
                     onClick = { onSearch(query) },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF041014)),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.height(52.dp)
                 ) {
@@ -404,7 +366,7 @@ fun LyricsSearchSheet(
                 }
             } else if (results.isEmpty()) {
                 Text(
-                    text = "暂无搜索结果，试着删掉歌名里的 Remix / 括号后缀再搜一次",
+                    text = "没有找到歌词，试试只输入歌名或歌手。",
                     color = FizzTextMuted,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 28.dp)
@@ -421,7 +383,7 @@ fun LyricsSearchSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x16FFFFFF))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .border(1.dp, FizzGlassBorder, RoundedCornerShape(14.dp))
                                 .clickable {
                                     onSelectCandidate(item)
@@ -444,7 +406,7 @@ fun LyricsSearchSheet(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(if (item.hasSynced) accentColor.copy(alpha = 0.22f) else Color(0x22FFFFFF))
+                                            .background(if (item.hasSynced) accentColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant)
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(

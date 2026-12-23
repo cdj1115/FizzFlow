@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,14 +22,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 
-/**
- * 汽水式极细流光进度条：
- * - 视觉呈现 2.5dp 精致细轨与微光小圆点，大幅减少画面厚重感
- * - 触控热区保留 30dp 高度，单手拇指点按或横向拖动极其顺手，拖拽时圆点优雅放大反馈
- */
+private fun scrubFraction(x: Float, width: Int, inset: Float): Float =
+    ((x - inset) / (width - 2f * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
+
 @Composable
 fun SlimMusicScrubber(
     fraction: Float,
@@ -37,9 +35,10 @@ fun SlimMusicScrubber(
     onSeekCommit: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var widthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(fraction) }
+    val preview by rememberUpdatedState(onPreviewChange)
+    val commit by rememberUpdatedState(onSeekCommit)
 
     val displayFraction = (if (isDragging) dragFraction else fraction).coerceIn(0f, 1f)
     val thumbRadius by animateDpAsState(
@@ -56,35 +55,33 @@ fun SlimMusicScrubber(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(30.dp)
-            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .height(44.dp)
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
-                    val target = (offset.x / widthPx).coerceIn(0f, 1f)
-                    onSeekCommit(target)
+                    commit(scrubFraction(offset.x, size.width, 7.dp.toPx()))
                 }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isDragging = true
-                        dragFraction = (offset.x / widthPx).coerceIn(0f, 1f)
-                        onPreviewChange(dragFraction)
+                        dragFraction = scrubFraction(offset.x, size.width, 7.dp.toPx())
+                        preview(dragFraction)
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        dragFraction = (change.position.x / widthPx).coerceIn(0f, 1f)
-                        onPreviewChange(dragFraction)
+                        dragFraction = scrubFraction(change.position.x, size.width, 7.dp.toPx())
+                        preview(dragFraction)
                     },
                     onDragEnd = {
                         val finalFrac = dragFraction
                         isDragging = false
-                        onPreviewChange(null)
-                        onSeekCommit(finalFrac)
+                        preview(null)
+                        commit(finalFrac)
                     },
                     onDragCancel = {
                         isDragging = false
-                        onPreviewChange(null)
+                        preview(null)
                     }
                 )
             },
@@ -94,8 +91,8 @@ fun SlimMusicScrubber(
             val cy = size.height / 2f
             val hPx = trackHeight.toPx()
             val radiusPx = thumbRadius.toPx()
-            val trackStart = radiusPx
-            val trackEnd = (size.width - radiusPx).coerceAtLeast(trackStart)
+            val trackStart = 7.dp.toPx()
+            val trackEnd = (size.width - trackStart).coerceAtLeast(trackStart)
             val usableWidth = (trackEnd - trackStart).coerceAtLeast(1f)
             val filledX = trackStart + usableWidth * displayFraction
 
@@ -109,18 +106,12 @@ fun SlimMusicScrubber(
 
             // 已播放进度细轨
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.94f),
+                color = accentColor,
                 topLeft = Offset(trackStart, cy - hPx / 2f),
                 size = Size((filledX - trackStart).coerceAtLeast(0f), hPx),
                 cornerRadius = CornerRadius(hPx / 2f, hPx / 2f)
             )
 
-            // 指示光点外晕
-            drawCircle(
-                color = accentColor.copy(alpha = if (isDragging) 0.45f else 0.28f),
-                radius = radiusPx * 1.9f,
-                center = Offset(filledX, cy)
-            )
 
             // 指示圆点核心
             drawCircle(

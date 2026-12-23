@@ -17,8 +17,10 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
 import androidx.media3.session.SessionResult
 import com.fizzflow.music.MainActivity
+import com.fizzflow.music.FizzFlowApp
 import com.fizzflow.music.R
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -26,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -59,7 +63,7 @@ class FizzFlowPlaybackService : MediaSessionService() {
             .addInterceptor { chain ->
                 val orig = chain.request()
                 val builder = orig.newBuilder()
-                    .header("User-Agent", "YunXiMusic/1.4")
+                    .header("User-Agent", "Yanting/1.6")
                 val auth = StreamAuthRegistry.resolveAuthHeader(orig.url.host, orig.url.port)
                 if (auth != null && orig.header("Authorization") == null) {
                     builder.header("Authorization", auth)
@@ -80,6 +84,24 @@ class FizzFlowPlaybackService : MediaSessionService() {
 
         // 绑定真实音效与响度均衡引擎到 ExoPlayer 独立音频会话，并监听切歌刷新锁屏红心按钮
         player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    val song = PlaybackSessionBridge.songAt(player.currentMediaItemIndex, player.currentMediaItem?.mediaId)
+                    if (song != null) {
+                        val app = application as FizzFlowApp
+                        app.playbackWriteScope.launch { app.musicRepository.recordRecentPlay(song) }
+                    }
+                }
+                if (events.containsAny(
+                        Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_IS_PLAYING_CHANGED
+                    )
+                ) {
+                    saveCurrentProgress(player)
+                }
+            }
+
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 audioEffectEngine.attachAndApply(audioSessionId, AudioEffectBus.config.value)
             }
@@ -94,6 +116,13 @@ class FizzFlowPlaybackService : MediaSessionService() {
                 refreshLockScreenFavoriteButton(mediaItem?.mediaId)
             }
         })
+
+        serviceScope.launch {
+            while (isActive) {
+                delay(5_000L)
+                if (player.isPlaying) saveCurrentProgress(player)
+            }
+        }
 
         serviceScope.launch {
             AudioEffectBus.config.collect { cfg ->
@@ -119,6 +148,29 @@ class FizzFlowPlaybackService : MediaSessionService() {
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo
             ): MediaSession.ConnectionResult {
+                if (controller.uid != applicationInfo.uid && !controller.isTrusted) {
+                    // Older platform sessions can send transport buttons without an identifiable UID.
+                    if (controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
+                        controller.uid < 0
+                    ) {
+                        val transport = Player.Commands.Builder()
+                            .add(Player.COMMAND_PLAY_PAUSE)
+                            .add(Player.COMMAND_STOP)
+                            .add(Player.COMMAND_SEEK_TO_NEXT)
+                            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                            .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                            .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                            .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                            .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                            .add(Player.COMMAND_GET_METADATA)
+                            .build()
+                        return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                            .setAvailablePlayerCommands(transport)
+                            .setAvailableSessionCommands(SessionCommands.EMPTY)
+                            .build()
+                    }
+                    return MediaSession.ConnectionResult.reject()
+                }
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon()
                     .add(toggleFavCommand)
@@ -171,6 +223,14 @@ class FizzFlowPlaybackService : MediaSessionService() {
         return mediaSession
     }
 
+    private fun saveCurrentProgress(player: Player) {
+        val song = PlaybackSessionBridge.songAt(player.currentMediaItemIndex, player.currentMediaItem?.mediaId) ?: return
+        if (song.isLiveStream) return
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val app = application as FizzFlowApp
+        app.playbackWriteScope.launch { app.preferencesRepository.saveLastPlayback(song.id, position) }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
@@ -183,10 +243,12 @@ class FizzFlowPlaybackService : MediaSessionService() {
         serviceScope.cancel()
         audioEffectEngine.release()
         mediaSession?.run {
+            saveCurrentProgress(player)
             player.release()
             release()
         }
         mediaSession = null
+        PlaybackSessionBridge.queue = emptyList()
         super.onDestroy()
     }
 }

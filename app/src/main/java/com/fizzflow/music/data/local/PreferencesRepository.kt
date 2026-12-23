@@ -3,6 +3,7 @@ package com.fizzflow.music.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -24,10 +25,19 @@ import com.fizzflow.music.model.UserAccount
 import com.fizzflow.music.model.UserPreferences
 import com.fizzflow.music.model.WebDavConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
+private val Context.cloudConfigDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "fizzflow_user_prefs",
+    produceMigrations = { listOf(CloudPasswordMigration()) }
+)
 private val Context.userPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "fizzflow_user_prefs"
+    name = "yunxi_settings",
+    produceMigrations = { listOf(PublicSettingsMigration(it.cloudConfigDataStore)) }
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -68,17 +78,6 @@ class PreferencesRepository(private val context: Context) {
         val AUTH_AVATAR_URL = stringPreferencesKey("auth_avatar_url")
         val AUTH_TOKEN_SUMMARY = stringPreferencesKey("auth_token_summary")
 
-        val WEBDAV_ENABLED = booleanPreferencesKey("webdav_enabled")
-        val WEBDAV_URL = stringPreferencesKey("webdav_url")
-        val WEBDAV_USER = stringPreferencesKey("webdav_user")
-        val WEBDAV_PASS = stringPreferencesKey("webdav_pass")
-        val WEBDAV_SUBPATH = stringPreferencesKey("webdav_subpath")
-
-        val SUBSONIC_ENABLED = booleanPreferencesKey("subsonic_enabled")
-        val SUBSONIC_URL = stringPreferencesKey("subsonic_url")
-        val SUBSONIC_USER = stringPreferencesKey("subsonic_user")
-        val SUBSONIC_PASS = stringPreferencesKey("subsonic_pass")
-
         val CUSTOM_SRC_ENABLED = booleanPreferencesKey("custom_src_enabled")
         val CUSTOM_SRC_NAME = stringPreferencesKey("custom_src_name")
         val CUSTOM_SRC_PLAYLIST_URL = stringPreferencesKey("custom_src_playlist_url")
@@ -86,7 +85,7 @@ class PreferencesRepository(private val context: Context) {
         val CUSTOM_SRC_AUTO_UPGRADE = booleanPreferencesKey("custom_src_auto_upgrade")
     }
 
-    val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
+    private val publicPrefs = context.userPrefsDataStore.data.map { prefs ->
         UserPreferences(
             nickname = prefs[Keys.NICKNAME] ?: "",
             customTagline = prefs[Keys.TAGLINE] ?: "无广告 · 只属于你的通勤声场",
@@ -123,19 +122,6 @@ class PreferencesRepository(private val context: Context) {
                 avatarUrl = prefs[Keys.AUTH_AVATAR_URL] ?: "",
                 authTokenSummary = prefs[Keys.AUTH_TOKEN_SUMMARY] ?: ""
             ),
-            webDavConfig = WebDavConfig(
-                enabled = prefs[Keys.WEBDAV_ENABLED] ?: false,
-                serverUrl = prefs[Keys.WEBDAV_URL] ?: "",
-                username = prefs[Keys.WEBDAV_USER] ?: "",
-                password = prefs[Keys.WEBDAV_PASS] ?: "",
-                musicSubPath = prefs[Keys.WEBDAV_SUBPATH] ?: ""
-            ),
-            subsonicConfig = SubsonicConfig(
-                enabled = prefs[Keys.SUBSONIC_ENABLED] ?: false,
-                serverUrl = prefs[Keys.SUBSONIC_URL] ?: "",
-                username = prefs[Keys.SUBSONIC_USER] ?: "",
-                password = prefs[Keys.SUBSONIC_PASS] ?: ""
-            ),
             customSourceConfig = CustomSourceConfig(
                 enabled = prefs[Keys.CUSTOM_SRC_ENABLED] ?: false,
                 sourceName = prefs[Keys.CUSTOM_SRC_NAME] ?: "自定义音源",
@@ -144,6 +130,27 @@ class PreferencesRepository(private val context: Context) {
                 autoUpgradePreviewToFull = prefs[Keys.CUSTOM_SRC_AUTO_UPGRADE] ?: true
             )
         )
+    }
+
+    private val cloudConfigs = context.cloudConfigDataStore.data.map { prefs ->
+        val davPassword = CloudPasswords.device.read(CloudKeys.davPassword.name, prefs[CloudKeys.davPassword])
+        val subPassword = CloudPasswords.device.read(CloudKeys.subPassword.name, prefs[CloudKeys.subPassword])
+        WebDavConfig(
+            enabled = prefs[CloudKeys.davEnabled] == true && davPassword != null,
+            serverUrl = prefs[CloudKeys.davUrl].orEmpty(),
+            username = prefs[CloudKeys.davUser].orEmpty(),
+            password = davPassword.orEmpty(),
+            musicSubPath = prefs[CloudKeys.davPath].orEmpty()
+        ) to SubsonicConfig(
+            enabled = prefs[CloudKeys.subEnabled] == true && subPassword != null,
+            serverUrl = prefs[CloudKeys.subUrl].orEmpty(),
+            username = prefs[CloudKeys.subUser].orEmpty(),
+            password = subPassword.orEmpty()
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    val preferencesFlow: Flow<UserPreferences> = combine(publicPrefs, cloudConfigs) { prefs, configs ->
+        prefs.copy(webDavConfig = configs.first, subsonicConfig = configs.second)
     }
 
     suspend fun saveAccount(account: UserAccount) {
@@ -291,22 +298,26 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun saveWebDavConfig(config: WebDavConfig) {
-        context.userPrefsDataStore.edit { prefs ->
-            prefs[Keys.WEBDAV_ENABLED] = config.enabled
-            prefs[Keys.WEBDAV_URL] = config.serverUrl.trim()
-            prefs[Keys.WEBDAV_USER] = config.username.trim()
-            prefs[Keys.WEBDAV_PASS] = config.password
-            prefs[Keys.WEBDAV_SUBPATH] = config.musicSubPath.trim()
+        context.cloudConfigDataStore.edit { prefs ->
+            prefs[CloudKeys.davEnabled] = config.enabled
+            prefs[CloudKeys.davUrl] = config.serverUrl.trim()
+            prefs[CloudKeys.davUser] = config.username.trim()
+            prefs.storePassword(CloudKeys.davPassword, config.password)
+            prefs[CloudKeys.davPath] = config.musicSubPath.trim()
         }
     }
 
     suspend fun saveSubsonicConfig(config: SubsonicConfig) {
-        context.userPrefsDataStore.edit { prefs ->
-            prefs[Keys.SUBSONIC_ENABLED] = config.enabled
-            prefs[Keys.SUBSONIC_URL] = config.serverUrl.trim()
-            prefs[Keys.SUBSONIC_USER] = config.username.trim()
-            prefs[Keys.SUBSONIC_PASS] = config.password
+        context.cloudConfigDataStore.edit { prefs ->
+            prefs[CloudKeys.subEnabled] = config.enabled
+            prefs[CloudKeys.subUrl] = config.serverUrl.trim()
+            prefs[CloudKeys.subUser] = config.username.trim()
+            prefs.storePassword(CloudKeys.subPassword, config.password)
         }
+    }
+
+    private fun MutablePreferences.storePassword(key: Preferences.Key<String>, password: String) {
+        if (password.isEmpty()) remove(key) else this[key] = CloudPasswords.device.seal(key.name, password)
     }
 
     suspend fun saveCustomSourceConfig(config: CustomSourceConfig) {

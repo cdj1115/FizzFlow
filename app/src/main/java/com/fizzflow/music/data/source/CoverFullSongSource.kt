@@ -8,11 +8,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -21,13 +23,15 @@ import java.util.concurrent.TimeUnit
  * - 严选 7 组已实测 HTTP 200 可直连的翻唱 RSS 源，每次随机抽样 3 组并发解析 + 动态洗牌
  * - 纯 Kotlin 正则解析（兼容 Android 与 JVM 单元测试），自动清洗编号前缀、过滤口播/故事/评书内容
  */
-class CoverFullSongSource(private val context: Context) {
-
-    private val httpClient = OkHttpClient.Builder()
+class CoverFullSongSource internal constructor(
+    private val packageName: String,
+    private val httpClient: OkHttpClient
+) {
+    constructor(context: Context) : this(context.packageName, OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)
-        .build()
+        .build())
 
     // 已实测 HTTP 200 可直连的公开翻唱/弹唱 RSS 2.0 订阅源
     private val verifiedRssFeeds = listOf(
@@ -73,11 +77,46 @@ class CoverFullSongSource(private val context: Context) {
         val clean = keyword.trim()
         val query = if (clean.isEmpty()) "翻唱 热门" else "$clean 翻唱"
         val list = searchPodcastEpisodes(query, limit = 20, fallbackCovers = fallbackCovers())
-        if (list.isNotEmpty()) {
-            Result.success(list)
-        } else {
-            fetchFreshCoverBatch(perFeedLimit = 12)
+        Result.success(list)
+    }
+
+    suspend fun resolveSavedSong(saved: Song): Song? = resolveSavedSongs(listOf(saved))[saved.id]
+
+    suspend fun resolveSavedSongs(savedSongs: List<Song>): Map<String, Song> = withContext(Dispatchers.IO) {
+        val covers = savedSongs.filter { it.sourceType == SourceType.COVER_FULL }.distinctBy { it.id }
+        val resolved = mutableMapOf<String, Song>()
+        val artwork = fallbackCovers()
+        val byFeed = covers.filter { it.id.startsWith("cover_rss_") }.groupBy { saved ->
+            val feedUrl = saved.sourceLocator?.substringBefore('#')
+            verifiedRssFeeds.firstOrNull { (url, label) ->
+                if (feedUrl != null) url == feedUrl else label == saved.album
+            }
         }
+        byFeed.forEach { (feed, songs) ->
+            if (feed != null) {
+                ensureActive()
+                val candidates = fetchRssFeed(feed.first, feed.second, Int.MAX_VALUE, artwork)
+                songs.forEach { song -> matchSavedCover(song, candidates)?.let { resolved[song.id] = it } }
+            }
+        }
+        val byTitle = covers.filter { it.id.startsWith("cover_pod_") }.groupBy { it.title }
+        byTitle.forEach { (title, songs) ->
+            ensureActive()
+            val candidates = searchPodcastEpisodes(title, limit = 100, fallbackCovers = artwork)
+            songs.forEach { song -> matchSavedCover(song, candidates)?.let { resolved[song.id] = it } }
+        }
+        resolved
+    }
+
+    private fun matchSavedCover(saved: Song, matches: List<Song>): Song? {
+        val locator = saved.sourceLocator
+        val match = matches.firstOrNull {
+            (locator != null && it.sourceLocator == locator) || it.id == saved.id || legacyRssId(it) == saved.id
+        } ?: matches.singleOrNull {
+            it.title == saved.title && it.artist == saved.artist && it.album == saved.album &&
+                (saved.durationMs <= 0 || kotlin.math.abs(it.durationMs - saved.durationMs) <= 2_000)
+        }
+        return match?.copy(id = saved.id)
     }
 
     private fun fetchRssFeed(
@@ -89,7 +128,7 @@ class CoverFullSongSource(private val context: Context) {
         return runCatching {
             val req = Request.Builder()
                 .url(feedUrl)
-                .header("User-Agent", "YunXiMusic/1.5")
+                .header("User-Agent", "Yanting/1.6")
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -99,7 +138,8 @@ class CoverFullSongSource(private val context: Context) {
                     xml = xml,
                     albumFallback = albumFallback,
                     fallbackCovers = fallbackCovers,
-                    maxCount = limit
+                    maxCount = limit,
+                    feedUrl = feedUrl
                 )
             }
         }.getOrDefault(emptyList())
@@ -115,7 +155,7 @@ class CoverFullSongSource(private val context: Context) {
             val url = "https://itunes.apple.com/search?term=$encoded&country=CN&media=podcast&entity=podcastEpisode&limit=$limit"
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "YunXiMusic/1.5")
+                .header("User-Agent", "Yanting/1.6")
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -126,7 +166,7 @@ class CoverFullSongSource(private val context: Context) {
     }
 
     private fun fallbackCovers(): List<String> {
-        val pkg = context.packageName
+        val pkg = packageName
         return listOf(
             "android.resource://$pkg/${R.drawable.portrait_metro_dusk}",
             "android.resource://$pkg/${R.drawable.portrait_coastal_sunset}",
@@ -142,6 +182,8 @@ class CoverFullSongSource(private val context: Context) {
         )
         private val itemBlockRegex = Regex("(?is)<item\\b[^>]*>(.*?)</item>")
         private val titleTagRegex = Regex("(?is)<title>(.*?)</title>")
+        private val guidTagRegex = Regex("""(?is)<guid\b[^>]*>(.*?)</guid>""")
+        private val pubDateTagRegex = Regex("""(?is)<pubDate>(.*?)</pubDate>""")
         private val durationTagRegex = Regex("(?is)<itunes:duration>(.*?)</itunes:duration>")
         private val authorTagRegex = Regex("(?is)<itunes:author>(.*?)</itunes:author>")
         private val enclosureUrlRegex = Regex("""(?is)<enclosure\b[^>]*\burl=["']([^"']+)["']""")
@@ -156,7 +198,8 @@ class CoverFullSongSource(private val context: Context) {
             xml: String,
             albumFallback: String,
             fallbackCovers: List<String>,
-            maxCount: Int = 12
+            maxCount: Int = 12,
+            feedUrl: String? = null
         ): List<Song> {
             if (xml.isBlank()) return emptyList()
 
@@ -186,10 +229,14 @@ class CoverFullSongSource(private val context: Context) {
                     ?: channelCover
                     ?: fallbackCovers.getOrNull(collected.size % fallbackCovers.size.coerceAtLeast(1))
 
-                val safeId = "cover_rss_${audioUrl.hashCode()}_${cleanTitle.hashCode()}"
+                val guid = decodeXmlText(guidTagRegex.find(block)?.groupValues?.get(1).orEmpty())
+                val pubDate = pubDateTagRegex.find(block)?.groupValues?.get(1).orEmpty().trim()
+                val episodeKey = guid.takeIf { it.isNotBlank() && '?' !in it }
+                    ?: listOf(rawTitle, rawAuthor, pubDate).joinToString("\u0000")
+                val stableId = UUID.nameUUIDFromBytes("${feedUrl ?: albumFallback}\u0000$episodeKey".toByteArray(Charsets.UTF_8))
                 collected.add(
                     Song(
-                        id = safeId,
+                        id = "cover_rss_$stableId",
                         title = cleanTitle,
                         artist = cleanArtist,
                         album = albumFallback,
@@ -199,13 +246,20 @@ class CoverFullSongSource(private val context: Context) {
                         folderName = "整首热门翻唱",
                         formatBadge = "整首翻唱",
                         sourceType = SourceType.COVER_FULL,
+                        sourceLocator = feedUrl?.let { "$it#$stableId" },
                         isLiveStream = false,
                         isPreviewClip = false
                     )
                 )
             }
-            return collected.shuffled().take(maxCount.coerceAtLeast(1))
+            return if (maxCount == Int.MAX_VALUE) collected else collected.shuffled().take(maxCount.coerceAtLeast(1))
         }
+
+        /** v1.5.0 的收藏与歌单只记录了这个基于当时 enclosure 地址的 ID。 */
+        internal fun legacyRssId(song: Song): String? =
+            if (song.id.startsWith("cover_rss_") && song.mediaUri.isNotBlank()) {
+                "cover_rss_${song.mediaUri.hashCode()}_${song.title.hashCode()}"
+            } else null
 
         internal fun parsePodcastEpisodeJson(
             jsonText: String,
@@ -231,6 +285,7 @@ class CoverFullSongSource(private val context: Context) {
                     obj.optString("artworkUrl600").ifBlank { obj.optString("artworkUrl160") }
                 ) ?: fallbackCovers.getOrNull(list.size % fallbackCovers.size.coerceAtLeast(1))
 
+                val episodeId = obj.optLong("trackId").takeIf { it > 0 }
                 list.add(
                     Song(
                         id = "cover_pod_${obj.optLong("trackId", episodeUrl.hashCode().toLong())}",
@@ -243,6 +298,7 @@ class CoverFullSongSource(private val context: Context) {
                         folderName = "整首热门翻唱",
                         formatBadge = "整首翻唱",
                         sourceType = SourceType.COVER_FULL,
+                        sourceLocator = episodeId?.let { "episode:$it" },
                         isLiveStream = false,
                         isPreviewClip = false
                     )

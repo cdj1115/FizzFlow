@@ -35,7 +35,8 @@ data class Song(
     val dateAddedSec: Long = 0L,
     val inlineLyrics: String? = null,
     val isLiveStream: Boolean = false,
-    val isPreviewClip: Boolean = false
+    val isPreviewClip: Boolean = false,
+    val sourceLocator: String? = null
 ) {
     fun displayTitle(simplifyChinese: Boolean): String =
         ChineseTextNormalizer.normalizeIfEnabled(title, simplifyChinese)

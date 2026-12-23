@@ -183,7 +183,7 @@ class WebDavMusicSource {
         }
 
         internal fun parsePropfindXml(xml: String): List<DavEntry> {
-            if (xml.isBlank()) return emptyList()
+            require(xml.isNotBlank()) { "WebDAV 返回了空响应" }
             val entries = mutableListOf<DavEntry>()
             val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }
             val parser = factory.newPullParser()
@@ -200,6 +200,11 @@ class WebDavMusicSource {
                 when (eventType) {
                     XmlPullParser.START_TAG -> {
                         val localName = parser.name.lowercase()
+                        if (parser.depth == 1) {
+                            require(localName == "multistatus" && parser.namespace == "DAV:") {
+                                "服务器未返回 WebDAV 目录响应"
+                            }
+                        }
                         when (localName) {
                             "response" -> {
                                 inResponse = true

@@ -12,6 +12,7 @@ import com.fizzflow.music.data.recommendation.LocalTasteEngine
 import com.fizzflow.music.data.recommendation.TasteSignalType
 import com.fizzflow.music.data.source.AudiusPopMusicSource
 import com.fizzflow.music.data.source.ClipboardSourceParser
+import com.fizzflow.music.data.source.CoverFullSongSource
 import com.fizzflow.music.data.source.ImportedSourceResult
 import com.fizzflow.music.data.source.MusicRepository
 import com.fizzflow.music.data.source.PopCategoryTag
@@ -30,6 +31,7 @@ import com.fizzflow.music.model.PlaybackRepeatMode
 import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Playlist
 import com.fizzflow.music.model.Song
+import com.fizzflow.music.model.SourceType
 import com.fizzflow.music.model.SubsonicConfig
 import com.fizzflow.music.model.ThemePreset
 import com.fizzflow.music.model.UserAccount
@@ -41,9 +43,11 @@ import com.fizzflow.music.player.PlaybackSessionBridge
 import com.fizzflow.music.player.PlaybackSnapshot
 import com.fizzflow.music.player.PlayerController
 import com.fizzflow.music.player.StreamAuthRegistry
+import com.fizzflow.music.player.chooseLaunchPlayback
 import com.fizzflow.music.ui.components.savePickedAvatarToInternal
 import com.fizzflow.music.util.ChineseTextNormalizer
 import android.net.Uri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +62,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class RootTab(val label: String) {
     DISCOVER("发现"),
@@ -87,6 +93,7 @@ data class FizzFlowUiState(
     val localSongCount: Int = 0,
     val localFolderCounts: List<Pair<String, Int>> = emptyList(),
     val favoriteIds: Set<String> = emptySet(),
+    val librarySongsById: Map<String, Song> = emptyMap(),
     val dislikedSongs: List<DislikedSongEntity> = emptyList(),
     val topFavoredArtists: List<String> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
@@ -107,11 +114,19 @@ data class FizzFlowUiState(
     val sleepTimerRemainingSec: Int? = null,
     val statusMessage: String? = null,
     val loginPromptReason: String? = null,
-    val showSplash: Boolean = true,
     val coverOnlyMode: Boolean = false,
     val authBusy: Boolean = false,
     val authError: String? = null
-)
+) {
+    fun playableLibrarySongs(ids: Iterable<String>): List<Song> = ids.mapNotNull { id ->
+        librarySongsById[id]?.takeIf { song -> song.mediaUri.isNotBlank() && MusicRepository.canUseSavedSource(song, preferences) }
+    }
+
+    fun firstLibraryTrack(songs: List<Song>): Song? {
+        val allowed = MusicRepository.filterPlayableSongs(songs, preferences).filter { MusicRepository.canUseSavedSource(it, preferences) }
+        return allowed.firstOrNull()
+    }
+}
 
 class FizzFlowViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -145,6 +160,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private val webDavSongsFlow = MutableStateFlow<List<Song>>(emptyList())
     private val subsonicSongsFlow = MutableStateFlow<List<Song>>(emptyList())
     private val isSyncingCloudFlow = MutableStateFlow(false)
+    private val sourceUpdateMutex = Mutex()
 
     private val rawLocalSongsFlow = MutableStateFlow<List<Song>>(emptyList())
     private val rawDemoSongsFlow = MutableStateFlow<List<Song>>(emptyList())
@@ -166,10 +182,13 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
 
     private var pendingAfterLoginAction: (() -> Unit)? = null
     private var sleepTimerJob: Job? = null
+    private var libraryRecoveryJob: Job? = null
     private var lyricsLoadJob: Job? = null
+    private var lyricsSearchJob: Job? = null
     private var listenTickerJob: Job? = null
     private var lastCountedSongId: String? = null
     private var hasInitializedQueue = false
+    private var restoredQueueVersion: Long? = null
 
     // 本地无感收听行为追踪（用于自动识别「有效完播」与「3秒秒切」）
     private var trackingSong: Song? = null
@@ -182,7 +201,6 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         onSongChanged = { song ->
             evaluateAndRecordPreviousTrackBehavior(nextSong = song)
             viewModelScope.launch {
-                musicRepo.recordRecentPlay(song.id)
                 if (lastCountedSongId != song.id) {
                     lastCountedSongId = song.id
                     prefsRepo.incrementSongsPlayed()
@@ -192,11 +210,6 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             refreshAudioCacheStats()
             if (song.isPreviewClip) {
                 tryAutoUpgradePreviewSong(song)
-            }
-        },
-        onSaveProgress = { songId, posMs ->
-            viewModelScope.launch {
-                prefsRepo.saveLastPlayback(songId, posMs)
             }
         },
         onPlaybackError = { errorMsg ->
@@ -269,23 +282,42 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TasteSnapshot())
 
+    private val currentLibraryCatalog = combine(
+        popSongsFlow, popSearchResultsFlow, radioSearchResultsFlow,
+        playerController.state.map { it.queue }.distinctUntilChanged(), visibleSongsFlow
+    ) { pop, search, radio, queue, visible ->
+        buildMap {
+            for (songs in listOf(curatedRadioStations, queue, pop, search, radio)) {
+                for (song in songs) {
+                    if (song.sourceType !in setOf(SourceType.LOCAL, SourceType.DEMO, SourceType.WEBDAV, SourceType.SUBSONIC)) {
+                        put(song.id, song)
+                    }
+                }
+            }
+            visible.forEach { put(it.id, it) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    private val libraryReferences = combine(musicRepo.favoriteIdsFlow, musicRepo.playlistsFlow, musicRepo.recentSongIdsFlow) {
+        favorites, playlists, recent -> Triple(favorites, playlists, recent)
+    }
+
     private val libraryBundleFlow = combine(
         visibleSongsFlow,
         rawLocalSongsFlow,
-        musicRepo.favoriteIdsFlow,
-        musicRepo.playlistsFlow,
-        musicRepo.recentSongIdsFlow
-    ) { visible, rawLocal, favIds, playlists, recentIds ->
-        val byId = buildMap<String, Song> {
-            knownOnlineMap.forEach { (k, v) -> put(k, v) }
-            visible.forEach { put(it.id, it) }
-        }
+        libraryReferences,
+        musicRepo.savedSongsFlow,
+        currentLibraryCatalog
+    ) { visible, rawLocal, references, saved, current ->
+        val (favIds, playlists, recentIds) = references
+        val byId = saved + current
         val recents = recentIds.mapNotNull { byId[it] }
         LibraryBundle(
             visibleSongs = visible,
             localSongCount = rawLocal.size,
             localFolderCounts = MusicRepository.extractLocalFolderCounts(rawLocal),
             favoriteIds = favIds,
+            songsById = byId,
             playlists = playlists,
             recentSongs = recents
         )
@@ -368,6 +400,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             localSongCount = lib.localSongCount,
             localFolderCounts = lib.localFolderCounts,
             favoriteIds = lib.favoriteIds,
+            librarySongsById = lib.songsById,
             dislikedSongs = meta.taste.dislikedSongs,
             topFavoredArtists = meta.taste.topFavoredArtists,
             playlists = lib.playlists,
@@ -388,7 +421,6 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             sleepTimerRemainingSec = extras.overlay.sleepTimerSec,
             statusMessage = extras.overlay.statusMessage,
             loginPromptReason = extras.overlay.loginPromptReason,
-            showSplash = meta.flags.uiFlags.showSplash,
             coverOnlyMode = meta.flags.uiFlags.coverOnlyMode,
             authBusy = meta.flags.uiFlags.authBusy,
             authError = meta.flags.uiFlags.authError
@@ -407,6 +439,19 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
 
     init {
         playerController.connect()
+
+        // Version 5 stored only IDs. Rebuild those entries as their source supplies metadata again.
+        viewModelScope.launch {
+            combine(musicRepo.missingSavedSongIdsFlow, currentLibraryCatalog) { ids, catalog ->
+                if (ids.isEmpty()) return@combine emptyList<Song>()
+                val legacyCovers = buildMap {
+                    for (song in catalog.values) {
+                        CoverFullSongSource.legacyRssId(song)?.let { put(it, song) }
+                    }
+                }
+                ids.mapNotNull { id -> catalog[id] ?: legacyCovers[id]?.copy(id = id) }
+            }.distinctUntilChanged().collect { songs -> musicRepo.backfillSavedSongs(songs) }
+        }
 
         viewModelScope.launch {
             prefsRepo.preferencesFlow
@@ -551,33 +596,50 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 prefs.webDavConfig.enabled
             )
 
-            // 打开 App 时根据当前时间给出一条轻盈问候提示
-            showStatus(prefs.buildLaunchGreetingToast())
-
             // 1. 先同步快速扫描手机本地音频与已导入的自定义歌单，保证自有完整全曲启动即排在最前
             val (local, demo) = musicRepo.scanLocalAndDemoSongs()
             rawLocalSongsFlow.value = local
             rawDemoSongsFlow.value = demo
             hasPermissionFlow.value = musicRepo.hasAudioPermission()
 
-            if (prefs.customSourceConfig.hasPlaylist) {
+            val customScan = if (prefs.customSourceConfig.hasPlaylist) launch {
                 musicRepo.loadCustomPlaylistSongs(prefs.customSourceConfig).onSuccess { customSongs ->
-                    customSongs.forEach { knownOnlineMap[it.id] = it }
-                    customPlaylistSongsFlow.value = customSongs
+                    if (prefsRepo.preferencesFlow.first().customSourceConfig == prefs.customSourceConfig) {
+                        customSongs.forEach { knownOnlineMap[it.id] = it }
+                        customPlaylistSongsFlow.value = customSongs
+                    }
                 }
-            }
+            } else null
 
-            // 2. 拉取在线流行热歌并与本地/自定义/网盘完整全曲融合（完整全曲自动置顶）
-            launch { refreshPopularBatch(isInitialBoot = true, avoidFirstId = prefs.lastPlayedSongId) }
-            if (prefs.webDavConfig.isConfigured || prefs.subsonicConfig.isConfigured) {
-                launch {
-                    syncCloudSources(silent = true)
-                    // 网盘同步完成后若开启了只听全曲，自动刷新进队列
-                    if (prefs.onlyFullTracks && activeChannelFlow.value !is FeedChannel.OnlineRadio) {
-                        refreshPopularBatch(isInitialBoot = true, avoidFirstId = playerController.state.value.currentSong?.id)
+            val cloudScan = if (prefs.webDavConfig.isConfigured || prefs.subsonicConfig.isConfigured) {
+                syncCloudSources(silent = true)
+            } else null
+            val savedId = prefs.lastPlayedSongId
+            if (prefs.autoResumeOnLaunch && savedId != null && playerController.awaitConnection() &&
+                playerController.state.value.queue.isEmpty()) {
+                if (savedId.startsWith("custom_")) customScan?.join()
+                if (savedId.startsWith("subsonic_") || savedId.startsWith("webdav_")) cloudScan?.join()
+                val saved = listOf(local, demo, customPlaylistSongsFlow.value, webDavSongsFlow.value,
+                    subsonicSongsFlow.value).firstNotNullOfOrNull { songs -> songs.firstOrNull { it.id == savedId } }
+                    ?: knownOnlineMap[savedId] ?: musicRepo.restoreSavedSong(savedId, prefs)
+                val latest = prefsRepo.preferencesFlow.first()
+                val allowed = MusicRepository.filterPlayableSongs(listOfNotNull(saved), latest).firstOrNull()
+                if (allowed != null &&
+                    (allowed.sourceType != SourceType.CUSTOM_SOURCE || latest.customSourceConfig.enabled)) {
+                    val hidden = musicRepo.dislikedSongsFlow.first()
+                    val key = ChineseTextNormalizer.canonicalSongKey(allowed.title, allowed.artist)
+                    val start = chooseLaunchPlayback(emptyList(), allowed, latest)
+                    if (start != null && hidden.none { it.songId == allowed.id || it.canonicalKey == key } &&
+                        playerController.state.value.queue.isEmpty()) {
+                        playerController.setQueue(start.songs, start.index, start.positionMs, start.autoPlay)
+                        hasInitializedQueue = true
+                        restoredQueueVersion = playerController.state.value.queueVersion
                     }
                 }
             }
+            customScan?.join()
+            if (prefs.onlyFullTracks) cloudScan?.join()
+            refreshPopularBatch(isInitialBoot = true, avoidFirstId = savedId)
         }
     }
 
@@ -591,9 +653,6 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             val prefs = prefsRepo.preferencesFlow.first()
             val taste = tasteSnapshotFlow.value
             val coverOnly = transientFlagsFlow.value.coverOnlyMode
-            val userFullSongs = (customPlaylistSongsFlow.value + cloudSongsFlow.value + rawLocalSongsFlow.value)
-                .filterNot { it.isPreviewClip }
-
             val coverFetched = musicRepo.fetchFreshCoverBatch(perFeedLimit = if (coverOnly) 12 else 6)
                 .getOrDefault(emptyList())
 
@@ -605,12 +664,17 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             }
             isLoadingPopFlow.value = false
 
+            val playbackPrefs = prefsRepo.preferencesFlow.first()
+            val userFullSongs = MusicRepository.filterPlayableSongs(
+                customPlaylistSongsFlow.value + webDavSongsFlow.value + subsonicSongsFlow.value + rawLocalSongsFlow.value,
+                playbackPrefs
+            ).filterNot { it.isPreviewClip }
             val baseCandidates = when {
                 coverOnly -> {
                     if (coverFetched.isNotEmpty()) coverFetched
                     else (userFullSongs + musicRepo.loadBuiltInOpenFullSongs()).distinctBy { it.id }
                 }
-                prefs.onlyFullTracks -> {
+                playbackPrefs.onlyFullTracks -> {
                     (userFullSongs + coverFetched + musicRepo.loadBuiltInOpenFullSongs()).distinctBy { it.id }
                 }
                 else -> (userFullSongs + coverFetched + onlineFetched).distinctBy { it.id }
@@ -625,7 +689,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                     artistScores = taste.artistScoreMap,
                     favoriteIds = favIds,
                     smartRankingEnabled = prefs.smartTasteRecommend,
-                    onlyFullTracks = prefs.onlyFullTracks || coverOnly,
+                    onlyFullTracks = playbackPrefs.onlyFullTracks || coverOnly,
                     avoidFirstId = avoidFirstId ?: playerController.state.value.currentSong?.id
                 )
                 if (combined.isEmpty()) {
@@ -648,18 +712,12 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 mandoPopSongsFlow.value = ordered
                 popSearchResultsFlow.value = ordered
 
-                // 打开 App 后默认自动播放音乐（受 autoPlayOnLaunch 开关控制，不再被登录门禁阻断）
-                val shouldAutoPlay = if (isInitialBoot) prefs.autoPlayOnLaunch else true
-                if (!hasInitializedQueue || !isInitialBoot || playerController.state.value.queue.isEmpty()) {
+                if (isInitialBoot) {
+                    installLaunchFeed(ordered, playbackPrefs)
+                } else {
                     hasInitializedQueue = true
                     activeChannelFlow.value = FeedChannel.PopSongs
-                    playerController.setQueue(
-                        songs = ordered,
-                        startIndex = 0,
-                        startPositionMs = 0L,
-                        autoPlay = shouldAutoPlay
-                    )
-                    prefsRepo.saveLastPlayback(ordered.first().id, 0L)
+                    playerController.setQueue(ordered)
                 }
 
                 if (!isInitialBoot) {
@@ -677,19 +735,33 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
             } else {
                 // 完全断网/飞行模式兜底
-                if (!hasInitializedQueue && playerController.state.value.queue.isEmpty()) {
-                    val localOrDemo = visibleSongsFlow.value.ifEmpty { offlineFallbackSongs }
+                if (isInitialBoot || (!hasInitializedQueue && playerController.state.value.queue.isEmpty())) {
+                    val localOrDemo = MusicRepository.filterPlayableSongs(
+                        visibleSongsFlow.value.ifEmpty { offlineFallbackSongs }, playbackPrefs
+                    )
                     if (localOrDemo.isNotEmpty()) {
-                        hasInitializedQueue = true
                         popSongsFlow.value = localOrDemo
                         popSearchResultsFlow.value = localOrDemo
-                        playerController.setQueue(localOrDemo, 0, autoPlay = prefs.autoPlayOnLaunch)
+                        installLaunchFeed(localOrDemo, playbackPrefs)
                     }
                 }
                 if (!isInitialBoot) {
                     showStatus("网络异常，暂时无法拉取最新热歌榜")
                 }
             }
+        }
+    }
+
+    private suspend fun installLaunchFeed(songs: List<Song>, prefs: UserPreferences) {
+        if (!playerController.awaitConnection()) return
+        val current = playerController.state.value
+        if (restoredQueueVersion == current.queueVersion) {
+            restoredQueueVersion = null
+            playerController.appendToQueue(songs)
+        } else if (!hasInitializedQueue && current.queue.isEmpty()) {
+            val start = chooseLaunchPlayback(songs, null, prefs) ?: return
+            hasInitializedQueue = true
+            playerController.setQueue(start.songs, start.index, start.positionMs, start.autoPlay)
         }
     }
 
@@ -705,7 +777,10 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             if (cleanTitle.length < 2) return@launch
 
             // 1. 先查已加载的自定义歌单、私人云与手机本地是否有同名全曲
-            val localFullPool = customPlaylistSongsFlow.value + webDavSongsFlow.value + subsonicSongsFlow.value + rawLocalSongsFlow.value
+            val localFullPool = MusicRepository.filterPlayableSongs(
+                customPlaylistSongsFlow.value + webDavSongsFlow.value + subsonicSongsFlow.value + rawLocalSongsFlow.value,
+                prefs
+            )
             val localMatch = localFullPool.firstOrNull { cand ->
                 !cand.isPreviewClip && LyricsRepository.cleanTrackTitle(cand.title).lowercase() == cleanTitle
             }
@@ -735,10 +810,6 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
 
     // ==================== 启动页、翻唱模式、账号认证与音质切换 ====================
 
-    fun dismissSplash() {
-        transientFlagsFlow.value = transientFlagsFlow.value.copy(showSplash = false)
-    }
-
     fun toggleCoverOnlyMode() {
         val next = !transientFlagsFlow.value.coverOnlyMode
         transientFlagsFlow.value = transientFlagsFlow.value.copy(coverOnlyMode = next)
@@ -760,7 +831,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun openLoginSheet(reason: String = "支持开源 JWT、GitHub 直连、QQ 头像与手机号登录") {
+    fun openLoginSheet(reason: String = "选择登录方式") {
         pendingAfterLoginAction = null
         transientFlagsFlow.value = transientFlagsFlow.value.copy(authError = null)
         loginPromptReasonFlow.value = reason
@@ -801,9 +872,17 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun loginWithJwtAccount(username: String, password: String) {
+        submitJwtLogin { authRepo.loginWithJwtAccount(username, password) }
+    }
+
+    fun loginWithDemoAccount() {
+        submitJwtLogin { authRepo.loginWithDemoAccount() }
+    }
+
+    private fun submitJwtLogin(login: suspend () -> Result<UserAccount>) {
         viewModelScope.launch {
             transientFlagsFlow.value = transientFlagsFlow.value.copy(authBusy = true, authError = null)
-            authRepo.loginWithJwtAccount(username, password)
+            login()
                 .onSuccess { finalizeAccountLogin(it) }
                 .onFailure { err ->
                     transientFlagsFlow.value = transientFlagsFlow.value.copy(
@@ -945,8 +1024,8 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
 
             result.onSuccess { list ->
                 list.forEach { knownOnlineMap[it.id] = it }
-                popSearchResultsFlow.value = list
-                if (list.isEmpty()) {
+                popSearchResultsFlow.value = MusicRepository.filterPlayableSongs(list, prefsRepo.preferencesFlow.first())
+                if (popSearchResultsFlow.value.isEmpty()) {
                     showStatus("未搜到相关流行单曲，试试其他歌名或歌手")
                 }
             }.onFailure { err ->
@@ -962,44 +1041,41 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         rawClipboardText: String,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val currentCfg = uiState.value.preferences.customSourceConfig
-        when (val parsed = ClipboardSourceParser.parseFromText(rawClipboardText, currentCfg, app.filesDir)) {
-            is ImportedSourceResult.Invalid -> {
-                onResult?.invoke(false, parsed.reason)
-                showStatus(parsed.reason)
-            }
-            is ImportedSourceResult.ReadyConfig -> {
-                saveAndTestCustomSource(parsed.config) { ok, testMsg ->
-                    val mergedMsg = "${parsed.summary} · $testMsg"
-                    onResult?.invoke(ok, mergedMsg)
-                    if (ok) {
-                        refreshPopularBatch(isInitialBoot = false)
-                    }
-                }
-            }
+        importCustomSource(onResult) { current ->
+            ClipboardSourceParser.parseFromText(rawClipboardText, current, app.filesDir)
         }
     }
 
-    /**
-     * 从手机文件选择器选中的 `.m3u` / `.m3u8` / `.json` / `.txt` 歌单文件一键导入全曲。
-     */
     fun importSourceFromFileUri(
         uri: Uri,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val currentCfg = uiState.value.preferences.customSourceConfig
-        when (val parsed = ClipboardSourceParser.importFromContentUri(app.applicationContext, uri, currentCfg)) {
-            is ImportedSourceResult.Invalid -> {
-                onResult?.invoke(false, parsed.reason)
-                showStatus(parsed.reason)
-            }
-            is ImportedSourceResult.ReadyConfig -> {
-                saveAndTestCustomSource(parsed.config) { ok, testMsg ->
-                    val mergedMsg = "${parsed.summary} · $testMsg"
-                    onResult?.invoke(ok, mergedMsg)
-                    if (ok) {
-                        refreshPopularBatch(isInitialBoot = false)
+        importCustomSource(onResult) { current ->
+            ClipboardSourceParser.importFromContentUri(app.applicationContext, uri, current)
+        }
+    }
+
+    private fun importCustomSource(
+        onResult: ((Boolean, String) -> Unit)?,
+        parse: (CustomSourceConfig) -> ImportedSourceResult
+    ) {
+        runSourceTask(onResult) {
+            val current = prefsRepo.preferencesFlow.first().customSourceConfig
+            when (val parsed = withContext(Dispatchers.IO) { parse(current) }) {
+                is ImportedSourceResult.Invalid -> throw IllegalArgumentException(parsed.reason)
+                is ImportedSourceResult.ReadyConfig -> {
+                    val message = try {
+                        testThenSaveCustomSource(parsed.config)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (parsed.stagedFile && parsed.config.playlistUrl != current.playlistUrl) {
+                            ClipboardSourceParser.deleteOwnedPlaylist(parsed.config.playlistUrl, app.filesDir)
+                        }
+                        throw e
                     }
+                    refreshPopularBatch(isInitialBoot = false)
+                    "${parsed.summary} · $message"
                 }
             }
         }
@@ -1031,59 +1107,65 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     fun setOnlyFullTracks(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setOnlyFullTracks(enabled)
+            applyPlaybackFilters()
             refreshPopularBatch(isInitialBoot = false)
         }
     }
 
+    private suspend fun applyPlaybackFilters(updateQueue: Boolean = true) {
+        val prefs = prefsRepo.preferencesFlow.first()
+        popSongsFlow.value = MusicRepository.filterPlayableSongs(popSongsFlow.value, prefs)
+        mandoPopSongsFlow.value = MusicRepository.filterPlayableSongs(mandoPopSongsFlow.value, prefs)
+        popSearchResultsFlow.value = MusicRepository.filterPlayableSongs(popSearchResultsFlow.value, prefs)
+        if (!updateQueue) return
+        val playback = playerController.state.value
+        val allowed = MusicRepository.filterPlayableSongs(playback.queue, prefs)
+        if (allowed.size == playback.queue.size) return
+        val currentIndex = allowed.indexOfFirst { it.id == playback.currentSong?.id }
+        playerController.setQueue(
+            songs = allowed,
+            startIndex = currentIndex.coerceAtLeast(0),
+            startPositionMs = if (currentIndex >= 0) playback.positionMs else 0L,
+            autoPlay = playback.isPlaying || playback.isBuffering
+        )
+    }
+
     fun saveAndTestCustomSource(config: CustomSourceConfig, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
+        runSourceTask(onResult) {
+            testThenSaveCustomSource(config)
+        }
+    }
+
+    private suspend fun testThenSaveCustomSource(config: CustomSourceConfig): String {
+        val previous = prefsRepo.preferencesFlow.first().customSourceConfig
+        val checked = musicRepo.checkCustomSource(config)
+        prefsRepo.saveCustomSourceConfig(config)
+        checked.songs.forEach { knownOnlineMap[it.id] = it }
+        customPlaylistSongsFlow.value = checked.songs
+        if (previous.playlistUrl != config.playlistUrl) {
+            ClipboardSourceParser.deleteOwnedPlaylist(previous.playlistUrl, app.filesDir)
+        }
+        return checked.summary
+    }
+
+    private fun runSourceTask(
+        onResult: ((Boolean, String) -> Unit)? = null,
+        showFeedback: Boolean = true,
+        operation: suspend () -> String
+    ): Job = viewModelScope.launch {
+        sourceUpdateMutex.withLock {
             isSyncingCloudFlow.value = true
-            prefsRepo.saveCustomSourceConfig(config)
-
-            if (!config.enabled) {
-                customPlaylistSongsFlow.value = emptyList()
+            val outcome = try {
+                true to operation()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false to "音源操作失败：${e.localizedMessage ?: "请检查连接或设备存储"}"
+            } finally {
                 isSyncingCloudFlow.value = false
-                onResult(true, "已关闭自定义音源")
-                showStatus("已关闭自定义音源")
-                return@launch
             }
-
-            var summaryParts = mutableListOf<String>()
-            var ok = true
-
-            if (config.playlistUrl.isNotBlank()) {
-                val plRes = musicRepo.loadCustomPlaylistSongs(config)
-                plRes.onSuccess { songs ->
-                    songs.forEach { knownOnlineMap[it.id] = it }
-                    customPlaylistSongsFlow.value = songs
-                    summaryParts.add("订阅歌单已导入 ${songs.size} 首全曲")
-                }.onFailure { err ->
-                    ok = false
-                    summaryParts.add("歌单拉取失败：${err.message}")
-                }
-            } else {
-                customPlaylistSongsFlow.value = emptyList()
-            }
-
-            if (config.searchApiTemplate.isNotBlank()) {
-                if (!config.searchApiTemplate.contains("{query}")) {
-                    ok = false
-                    summaryParts.add("搜索接口模板需包含 {query} 占位符")
-                } else {
-                    val testRes = musicRepo.searchCustomFullSong(config, "晴天")
-                    testRes.onSuccess { hits ->
-                        summaryParts.add("搜索接口连通（测试命中 ${hits.size} 首）")
-                    }.onFailure { err ->
-                        ok = false
-                        summaryParts.add("搜索接口失败：${err.message}")
-                    }
-                }
-            }
-
-            isSyncingCloudFlow.value = false
-            val finalMsg = summaryParts.joinToString("；").ifEmpty { "配置已保存" }
-            onResult(ok, finalMsg)
-            showStatus(finalMsg)
+            onResult?.invoke(outcome.first, outcome.second)
+            if (showFeedback) showStatus(outcome.second)
         }
     }
 
@@ -1106,131 +1188,73 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun saveAndTestWebDav(config: WebDavConfig, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            isSyncingCloudFlow.value = true
-            StreamAuthRegistry.updateWebDavAuth(
-                config.serverUrl,
-                config.username,
-                config.password,
-                config.enabled
-            )
+        runSourceTask(onResult) {
+            val songs = if (config.enabled) musicRepo.loadWebDavSongs(config).getOrThrow() else emptyList()
             prefsRepo.saveWebDavConfig(config)
-
-            if (!config.enabled) {
-                webDavSongsFlow.value = emptyList()
-                isSyncingCloudFlow.value = false
-                onResult(true, "已关闭 WebDAV 音源")
-                showStatus("已关闭 WebDAV 音源")
-                return@launch
-            }
-
-            val res = musicRepo.loadWebDavSongs(config)
-            isSyncingCloudFlow.value = false
-            res.onSuccess { songs ->
-                webDavSongsFlow.value = songs
-                val msg = if (songs.isEmpty()) {
-                    "连接成功，但该目录下暂未发现 MP3/FLAC/M4A 音频"
-                } else {
-                    "WebDAV 连接成功，已同步 ${songs.size} 首云端歌曲"
-                }
-                onResult(true, msg)
-                showStatus(msg)
-            }.onFailure { err ->
-                val msg = "WebDAV 连接失败：${err.message ?: "请检查地址与账号"}"
-                onResult(false, msg)
-                showStatus(msg)
+            StreamAuthRegistry.updateWebDavAuth(config.serverUrl, config.username, config.password, config.enabled)
+            webDavSongsFlow.value = songs
+            when {
+                !config.enabled -> "已关闭 WebDAV 音源"
+                songs.isEmpty() -> "连接成功，但该目录下暂未发现音频"
+                else -> "WebDAV 连接成功，已同步 ${songs.size} 首云端歌曲"
             }
         }
     }
 
     fun saveAndTestSubsonic(config: SubsonicConfig, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            isSyncingCloudFlow.value = true
+        runSourceTask(onResult) {
+            val songs = if (config.enabled) {
+                require(config.isConfigured) { "请填写 Navidrome 服务器地址、用户名和密码" }
+                musicRepo.testSubsonicConnection(config).getOrThrow()
+                musicRepo.loadSubsonicSongs(config).getOrThrow()
+            } else emptyList()
             prefsRepo.saveSubsonicConfig(config)
-
-            if (!config.enabled) {
-                subsonicSongsFlow.value = emptyList()
-                isSyncingCloudFlow.value = false
-                onResult(true, "已关闭 Navidrome / Subsonic 音源")
-                showStatus("已关闭 Navidrome 音源")
-                return@launch
-            }
-
-            val ping = musicRepo.testSubsonicConnection(config)
-            if (ping.isFailure) {
-                isSyncingCloudFlow.value = false
-                val msg = "Navidrome 连接失败：${ping.exceptionOrNull()?.message ?: "请检查地址与账号"}"
-                onResult(false, msg)
-                showStatus(msg)
-                return@launch
-            }
-
-            val res = musicRepo.loadSubsonicSongs(config)
-            isSyncingCloudFlow.value = false
-            res.onSuccess { songs ->
-                subsonicSongsFlow.value = songs
-                val msg = "Navidrome 已连接，同步到 ${songs.size} 首歌曲"
-                onResult(true, msg)
-                showStatus(msg)
-            }.onFailure { err ->
-                val msg = "同步曲库失败：${err.message ?: "请稍后重试"}"
-                onResult(false, msg)
-                showStatus(msg)
-            }
+            subsonicSongsFlow.value = songs
+            if (config.enabled) "Navidrome 已连接，同步到 ${songs.size} 首歌曲" else "已关闭 Navidrome 音源"
         }
     }
 
-    fun syncCloudSources(silent: Boolean = false) {
-        viewModelScope.launch {
-            val prefs = prefsRepo.preferencesFlow.first()
-            if (!prefs.webDavConfig.isConfigured && !prefs.subsonicConfig.isConfigured) {
-                if (!silent) showStatus("请先配置 WebDAV 或 Navidrome 服务器")
-                return@launch
-            }
-            isSyncingCloudFlow.value = true
-            var total = 0
-            if (prefs.webDavConfig.isConfigured) {
-                musicRepo.loadWebDavSongs(prefs.webDavConfig).onSuccess {
-                    webDavSongsFlow.value = it
-                    total += it.size
-                }
-            } else {
-                webDavSongsFlow.value = emptyList()
-            }
-            if (prefs.subsonicConfig.isConfigured) {
-                musicRepo.loadSubsonicSongs(prefs.subsonicConfig).onSuccess {
-                    subsonicSongsFlow.value = it
-                    total += it.size
-                }
-            } else {
-                subsonicSongsFlow.value = emptyList()
-            }
-            isSyncingCloudFlow.value = false
-            if (!silent) {
-                showStatus("私人云同步完成，共 $total 首曲目")
-            }
+    fun syncCloudSources(silent: Boolean = false): Job = runSourceTask(showFeedback = !silent) {
+        val prefs = prefsRepo.preferencesFlow.first()
+        if (!prefs.webDavConfig.isConfigured && !prefs.subsonicConfig.isConfigured) {
+            return@runSourceTask "请先配置 WebDAV 或 Navidrome 服务器"
+        }
+        val failures = mutableListOf<String>()
+        if (prefs.webDavConfig.isConfigured) {
+            musicRepo.loadWebDavSongs(prefs.webDavConfig)
+                .onSuccess { webDavSongsFlow.value = it }
+                .onFailure { failures.add("WebDAV 同步失败：${it.localizedMessage}") }
+        } else {
+            webDavSongsFlow.value = emptyList()
+        }
+        if (prefs.subsonicConfig.isConfigured) {
+            musicRepo.loadSubsonicSongs(prefs.subsonicConfig)
+                .onSuccess { subsonicSongsFlow.value = it }
+                .onFailure { failures.add("Navidrome 同步失败：${it.localizedMessage}") }
+        } else {
+            subsonicSongsFlow.value = emptyList()
+        }
+        failures.joinToString("；").ifEmpty {
+            "私人云同步完成，共 ${webDavSongsFlow.value.size + subsonicSongsFlow.value.size} 首曲目"
         }
     }
 
     // ==================== 播放控制（均受登录门禁保护） ====================
 
     fun selectScene(scene: ListeningScene) {
-        activeSceneFlow.value = scene
+        libraryRecoveryJob?.cancel()
         selectedTabFlow.value = RootTab.DISCOVER
         val state = uiState.value
-        val allLookup = buildMap<String, Song> {
-            knownOnlineMap.forEach { (k, v) -> put(k, v) }
-            state.visibleSongs.forEach { put(it.id, it) }
-        }
         val avoidId = state.playback.currentSong?.id
 
         when (scene) {
             ListeningScene.POP_DEFAULT -> {
+                activeSceneFlow.value = scene
                 refreshPopularBatch(isInitialBoot = false, avoidFirstId = avoidId)
             }
             ListeningScene.FAMILIAR -> {
-                val favs = allLookup.values.filter { state.favoriteIds.contains(it.id) }
-                val pool = (favs + state.recentSongs + state.visibleSongs).distinctBy { it.id }
+                val favs = state.playableLibrarySongs(state.favoriteIds)
+                val pool = (favs + state.recentSongs.filter { it.mediaUri.isNotBlank() } + state.visibleSongs).distinctBy { it.id }
                 if (pool.isEmpty()) {
                     showStatus("熟悉模式暂无常听记录，先多收藏几首喜欢的歌吧")
                     refreshPopularBatch(isInitialBoot = false, avoidFirstId = avoidId)
@@ -1250,9 +1274,10 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 // 全部 12 个场景（含抖音热曲 / 华语流行 / 通勤必听 / 深夜 EMO 等）每次都实时随机抽样新一批热歌！
                 showStatus("正在为你抽取新鲜「${scene.label}」热歌...")
                 viewModelScope.launch {
-                    val res = musicRepo.fetchSceneSongs(scene)
+                    val res = musicRepo.fetchSceneSongs(scene, prefsRepo.preferencesFlow.first().onlyFullTracks)
                     res.onSuccess { fetched ->
-                        val usable = if (fetched.isNotEmpty()) fetched else state.popSongs
+                        val prefs = prefsRepo.preferencesFlow.first()
+                        val usable = MusicRepository.filterPlayableSongs(fetched.ifEmpty { state.popSongs }, prefs)
                         usable.forEach { knownOnlineMap[it.id] = it }
                         val taste = tasteSnapshotFlow.value
                         val fresh = LocalTasteEngine.filterAndRankFeed(
@@ -1261,56 +1286,70 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                             dislikedCanonicalKeys = taste.dislikedCanonicalKeys,
                             artistScores = taste.artistScoreMap,
                             favoriteIds = state.favoriteIds,
-                            smartRankingEnabled = state.preferences.smartTasteRecommend && scene != ListeningScene.FRESH,
+                            smartRankingEnabled = prefs.smartTasteRecommend && scene != ListeningScene.FRESH,
+                            onlyFullTracks = prefs.onlyFullTracks,
                             avoidFirstId = avoidId
                         )
-                        applySceneQueue(fresh, FeedChannel.SceneChannel(scene))
-                        showStatus("已切换至「${scene.label}」(${fresh.size} 首热歌)")
+                        if (applySceneQueue(fresh, FeedChannel.SceneChannel(scene))) {
+                            showStatus("已切换至「${scene.label}」(${fresh.size} 首热歌)")
+                        }
                     }.onFailure {
                         val fallback = AudiusPopMusicSource.shuffleFreshOrder(state.popSongs, avoidId)
-                        applySceneQueue(fallback, FeedChannel.SceneChannel(scene))
-                        showStatus("网络波动，已用缓存曲目为你续播")
+                        if (applySceneQueue(fallback, FeedChannel.SceneChannel(scene))) {
+                            showStatus("网络波动，已用缓存曲目为你续播")
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun applySceneQueue(songs: List<Song>, channel: FeedChannel) {
-        if (songs.isEmpty()) return
+    private fun applySceneQueue(songs: List<Song>, channel: FeedChannel.SceneChannel): Boolean {
+        val allowed = MusicRepository.filterPlayableSongs(songs, uiState.value.preferences)
+        if (allowed.isEmpty()) {
+            showStatus("该场景暂无符合当前播放设置的歌曲")
+            return false
+        }
+        activeSceneFlow.value = channel.scene
         activeChannelFlow.value = channel
-        playerController.setQueue(songs = songs, startIndex = 0, autoPlay = true)
+        playerController.setQueue(songs = allowed, startIndex = 0, autoPlay = true)
+        return true
     }
 
     fun selectChannel(channel: FeedChannel) {
+        libraryRecoveryJob?.cancel()
         if (channel is FeedChannel.SceneChannel) {
             selectScene(channel.scene)
             return
         }
         val state = uiState.value
-        val allLookup = buildMap<String, Song> {
-            knownOnlineMap.forEach { (k, v) -> put(k, v) }
-            state.visibleSongs.forEach { put(it.id, it) }
+        val memberIds = when (channel) {
+            FeedChannel.Favorites -> state.favoriteIds.toList()
+            is FeedChannel.CustomPlaylist -> state.playlists.firstOrNull { it.id == channel.playlistId }?.songIds.orEmpty()
+            else -> null
         }
-        val songs = when (channel) {
+        if (memberIds != null) {
+            val members = memberIds.mapNotNull { state.librarySongsById[it] }
+            playAllLibraryTracks(members, channel)
+            return
+        }
+        val candidates = when (channel) {
             FeedChannel.PopSongs -> AudiusPopMusicSource.shuffleFreshOrder(state.popSongs, state.playback.currentSong?.id)
             FeedChannel.MandoPop -> AudiusPopMusicSource.shuffleFreshOrder(state.mandoPopSongs, state.playback.currentSong?.id)
             FeedChannel.OnlineRadio -> state.radioStations
             FeedChannel.CloudMusic -> state.cloudSongs
             FeedChannel.AllSongs -> (state.popSongs + state.visibleSongs).distinctBy { it.id }
-            FeedChannel.Favorites -> allLookup.values.filter { state.favoriteIds.contains(it.id) }
+            FeedChannel.Favorites -> emptyList()
             FeedChannel.ShuffleRoam -> {
                 val pool = (state.popSongs + state.visibleSongs).distinctBy { it.id }
                 pool.shuffled()
             }
-            is FeedChannel.CustomPlaylist -> {
-                val pl = state.playlists.firstOrNull { it.id == channel.playlistId }
-                pl?.songIds?.mapNotNull { allLookup[it] } ?: emptyList()
-            }
+            is FeedChannel.CustomPlaylist -> emptyList()
             is FeedChannel.Folder -> state.visibleSongs.filter { it.folderName == channel.folderName }
             is FeedChannel.SceneChannel -> emptyList()
         }
 
+        val songs = MusicRepository.filterPlayableSongs(candidates, state.preferences)
         if (songs.isEmpty()) {
             val hint = when (channel) {
                 FeedChannel.CloudMusic -> "尚未同步私人云曲库，请到「我的 → 音源管理」配置 WebDAV 或 Navidrome"
@@ -1331,13 +1370,75 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         playerController.setQueue(songs = songs, startIndex = keepIndex, autoPlay = true)
     }
 
-    fun playSongFromList(songs: List<Song>, targetSong: Song, channel: FeedChannel) {
+    fun playAllLibraryTracks(songs: List<Song>, channel: FeedChannel) {
+        val first = uiState.value.firstLibraryTrack(songs)
+        if (first == null) {
+            showStatus("「${channel.label}」暂无符合播放设置的歌曲")
+        } else {
+            playSongFromList(songs, first, channel, continueOnFailure = true)
+        }
+    }
+
+    fun playSongFromList(songs: List<Song>, targetSong: Song, channel: FeedChannel, continueOnFailure: Boolean = false) {
+        libraryRecoveryJob?.cancel()
         if (songs.isEmpty()) return
-        songs.forEach { knownOnlineMap[it.id] = it }
-        val index = songs.indexOfFirst { it.id == targetSong.id }.coerceAtLeast(0)
+        val prefs = uiState.value.preferences
+        val allowed = MusicRepository.filterPlayableSongs(songs, prefs).filter { MusicRepository.canUseSavedSource(it, prefs) }
+        if (allowed.none { it.id == targetSong.id }) {
+            showStatus("当前播放设置已过滤此曲目")
+            return
+        }
+        if (targetSong.mediaUri.isBlank()) {
+            val originalQueue = playerController.state.value
+            showStatus("正在从音源恢复《${targetSong.title}》")
+            libraryRecoveryJob = viewModelScope.launch {
+                val fresh = musicRepo.resolveLibrarySong(targetSong, prefs)
+                if (!isActive || playerController.state.value.queueVersion != originalQueue.queueVersion) return@launch
+                val latest = prefsRepo.preferencesFlow.first()
+                if (latest.webDavConfig != prefs.webDavConfig || latest.subsonicConfig != prefs.subsonicConfig ||
+                    latest.customSourceConfig != prefs.customSourceConfig) return@launch
+                if (fresh == null) {
+                    if (continueOnFailure) {
+                        val remaining = allowed.filterNot { it.id == targetSong.id }
+                        val restored = musicRepo.resolveLibrarySongs(remaining, latest)
+                        if (!isActive || playerController.state.value.queueVersion != originalQueue.queueVersion) return@launch
+                        val queue = remaining.mapNotNull { restored[it.id] }
+                        if (queue.isNotEmpty()) {
+                            startLibraryQueue(queue, queue.first(), channel)
+                            showStatus("已跳过暂时无法恢复的歌曲")
+                        } else showStatus("暂未恢复可播放的歌曲，请检查音源后重试")
+                    } else showStatus("暂未恢复《${targetSong.title}》，请检查音源后重试")
+                } else {
+                    startLibraryQueue(allowed.map { if (it.id == targetSong.id) fresh else it }, fresh, channel)
+                }
+            }
+            return
+        }
+        startLibraryQueue(allowed, targetSong, channel)
+    }
+
+    private fun startLibraryQueue(songs: List<Song>, targetSong: Song, channel: FeedChannel) {
+        val playable = songs.filter { it.mediaUri.isNotBlank() }
+        val index = playable.indexOfFirst { it.id == targetSong.id }
+        if (index < 0) return
+        playable.forEach { knownOnlineMap[it.id] = it }
         activeChannelFlow.value = channel
-        playerController.setQueue(songs = songs, startIndex = index, autoPlay = true)
+        playerController.setQueue(songs = playable, startIndex = index, autoPlay = true)
         selectedTabFlow.value = RootTab.DISCOVER
+        val missing = songs.filter { it.mediaUri.isBlank() }
+        if (missing.isEmpty()) return
+        val expected = playerController.state.value
+        libraryRecoveryJob = viewModelScope.launch {
+            val prefs = prefsRepo.preferencesFlow.first()
+            val recovered = musicRepo.resolveLibrarySongs(missing, prefs)
+            if (!isActive || recovered.isEmpty()) return@launch
+            val latest = prefsRepo.preferencesFlow.first()
+            if (latest.webDavConfig != prefs.webDavConfig || latest.subsonicConfig != prefs.subsonicConfig ||
+                latest.customSourceConfig != prefs.customSourceConfig) return@launch
+            val additions = MusicRepository.filterPlayableSongs(recovered.values.toList(), latest).associateBy { it.id }
+            val ordered = songs.mapNotNull { if (it.mediaUri.isNotBlank()) it else additions[it.id] }
+            if (playerController.mergeRestoredLibraryQueue(expected, ordered)) knownOnlineMap.putAll(additions)
+        }
     }
 
     fun selectTrackAt(index: Int, autoPlay: Boolean = true) {
@@ -1372,7 +1473,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         val isFav = uiState.value.favoriteIds.contains(songId)
         val targetSong = resolveSongById(songId)
         viewModelScope.launch {
-            musicRepo.toggleFavorite(songId, isFav)
+            musicRepo.toggleFavorite(songId, isFav, targetSong)
             targetSong?.let {
                 musicRepo.recordTasteSignal(
                     it.artist,
@@ -1388,7 +1489,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         if (!alreadyFav) {
             val targetSong = resolveSongById(songId)
             viewModelScope.launch {
-                musicRepo.ensureFavorite(songId)
+                musicRepo.ensureFavorite(songId, targetSong)
                 targetSong?.let { musicRepo.recordTasteSignal(it.artist, TasteSignalType.LIKE) }
                 showStatus("已喜欢并收藏")
             }
@@ -1449,7 +1550,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private fun resolveSongById(songId: String): Song? {
         return playerController.state.value.queue.firstOrNull { it.id == songId }
             ?: knownOnlineMap[songId]
-            ?: uiState.value.visibleSongs.firstOrNull { it.id == songId }
+            ?: uiState.value.librarySongsById[songId]
     }
 
     private fun evaluateAndRecordPreviousTrackBehavior(nextSong: Song) {
@@ -1486,7 +1587,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             val id = musicRepo.createPlaylist(name)
             if (id != null) {
                 if (initialSongId != null) {
-                    musicRepo.addSongToPlaylist(id, initialSongId)
+                    musicRepo.addSongToPlaylist(id, initialSongId, resolveSongById(initialSongId))
                     showStatus("已创建歌单「${name.trim()}」并加入当前曲目")
                 } else {
                     showStatus("已创建歌单「${name.trim()}」")
@@ -1517,7 +1618,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     fun addSongToPlaylist(playlistId: Long, playlistName: String, songId: String) {
         val targetSong = resolveSongById(songId)
         viewModelScope.launch {
-            musicRepo.addSongToPlaylist(playlistId, songId)
+            musicRepo.addSongToPlaylist(playlistId, songId, targetSong)
             targetSong?.let { musicRepo.recordTasteSignal(it.artist, TasteSignalType.ADD_TO_PLAYLIST) }
             showStatus("已添加到「$playlistName」")
         }
@@ -1579,10 +1680,20 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         showStatus(msg)
     }
 
-    fun searchOnlineLyrics(query: String) {
-        viewModelScope.launch {
-            isSearchingLyricsFlow.value = true
+    fun clearLyricsSearch() {
+        lyricsSearchJob?.cancel()
+        lyricsSearchJob = null
+        lyricsSearchResultsFlow.value = emptyList()
+        isSearchingLyricsFlow.value = false
+    }
+
+    fun searchOnlineLyrics(songId: String, query: String) {
+        if (playerController.state.value.currentSong?.id != songId) return
+        clearLyricsSearch()
+        isSearchingLyricsFlow.value = true
+        lyricsSearchJob = viewModelScope.launch {
             val res = lyricsRepo.searchOnlineLyrics(query)
+            if (!isActive || playerController.state.value.currentSong?.id != songId) return@launch
             isSearchingLyricsFlow.value = false
             res.onSuccess { list ->
                 lyricsSearchResultsFlow.value = list
@@ -1593,20 +1704,24 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun bindLyricsToCurrentSong(candidate: OnlineLyricCandidate) {
-        val song = playerController.state.value.currentSong ?: return
+    fun bindLyricsToSong(songId: String, candidate: OnlineLyricCandidate) {
+        if (playerController.state.value.currentSong?.id != songId) return
+        lyricsLoadJob?.cancel()
         viewModelScope.launch {
-            val result = lyricsRepo.bindCustomLyrics(song.id, candidate)
-            currentLyricsFlow.value = result.lines
-            currentLyricsSourceFlow.value = result.sourceLabel
-            showStatus("已绑定「${candidate.trackName}」同步歌词并缓存")
+            val result = runCatching { lyricsRepo.bindCustomLyrics(songId, candidate) }
+            if (!isActive || playerController.state.value.currentSong?.id != songId) return@launch
+            isLoadingLyricsFlow.value = false
+            result.onSuccess { bound ->
+                currentLyricsFlow.value = bound.lines
+                currentLyricsSourceFlow.value = bound.sourceLabel
+                showStatus("已绑定「${candidate.trackName}」同步歌词并缓存")
+            }.onFailure {
+                showStatus("歌词未能保存，请重试")
+            }
         }
     }
 
-    fun defaultLyricsSearchQuery(): String {
-        val title = playerController.state.value.currentSong?.title ?: return ""
-        return LyricsRepository.cleanTrackTitle(title)
-    }
+    fun defaultLyricsSearchQuery(song: Song): String = LyricsRepository.cleanTrackTitle(song.title)
 
     fun setAvatarPreset(preset: AvatarPreset) {
         viewModelScope.launch {
@@ -1724,18 +1839,26 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setShowDemoTracks(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setShowDemoTracks(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setShowDemoTracks(enabled)
+            // Hiding demos changes future recommendations without interrupting an existing playback queue.
+            if (!enabled) applyPlaybackFilters(updateQueue = false)
+        }
     }
 
     fun setMinDurationSec(seconds: Int) {
         viewModelScope.launch {
             prefsRepo.setMinDurationSec(seconds)
+            applyPlaybackFilters()
             showStatus(if (seconds == 0) "已取消短音频过滤" else "已隐藏小于 $seconds 秒的短音频")
         }
     }
 
     fun toggleFolderExcluded(folderName: String) {
-        viewModelScope.launch { prefsRepo.toggleFolderExcluded(folderName) }
+        viewModelScope.launch {
+            prefsRepo.toggleFolderExcluded(folderName)
+            applyPlaybackFilters()
+        }
     }
 
     fun setSleepTimerMinutes(minutes: Int?) {
@@ -1810,6 +1933,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         val localSongCount: Int,
         val localFolderCounts: List<Pair<String, Int>>,
         val favoriteIds: Set<String>,
+        val songsById: Map<String, Song>,
         val playlists: List<Playlist>,
         val recentSongs: List<Song>
     )
@@ -1823,7 +1947,6 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     )
 
     private data class UiTransientFlags(
-        val showSplash: Boolean = true,
         val coverOnlyMode: Boolean = false,
         val authBusy: Boolean = false,
         val authError: String? = null

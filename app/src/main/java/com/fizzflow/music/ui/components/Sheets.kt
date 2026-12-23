@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -68,7 +69,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fizzflow.music.data.local.DislikedSongEntity
 import com.fizzflow.music.data.source.ClipboardSourceParser
-import com.fizzflow.music.data.source.ImportedSourceResult
 import com.fizzflow.music.model.AudioEffectPreset
 import com.fizzflow.music.model.CustomSourceConfig
 import com.fizzflow.music.model.PlaybackVibePreset
@@ -95,7 +95,7 @@ fun PlaybackQueueSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -105,12 +105,13 @@ fun PlaybackQueueSheet(
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "当前播放队列 (${queue.size})",
-                style = MaterialTheme.typography.titleMedium,
+                text = "播放队列 · ${queue.size} 首",
+                style = MaterialTheme.typography.titleLarge,
                 color = FizzTextPrimary
             )
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(
+                state = rememberLazyListState(initialFirstVisibleItemIndex = currentIndex.coerceAtLeast(0)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 380.dp),
@@ -187,7 +188,7 @@ fun AddToPlaylistSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -226,7 +227,7 @@ fun AddToPlaylistSheet(
                 Icon(Icons.Rounded.Add, contentDescription = null, tint = accentColor)
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "新建专属歌单并加入",
+                    text = "新建歌单并添加",
                     color = accentColor,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -236,7 +237,7 @@ fun AddToPlaylistSheet(
 
             if (playlists.isEmpty()) {
                 Text(
-                    text = "还没有自建歌单，点击上方立刻创建一个通勤歌单吧",
+                    text = "创建歌单后即可添加这首歌。",
                     color = FizzTextMuted,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 14.dp)
@@ -252,8 +253,8 @@ fun AddToPlaylistSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x14FFFFFF))
-                                .clickable {
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable(enabled = !exists) {
                                     onSelectPlaylist(pl)
                                     onDismiss()
                                 }
@@ -268,7 +269,7 @@ fun AddToPlaylistSheet(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = pl.name, color = FizzTextPrimary, fontWeight = FontWeight.Medium)
-                                Text(text = "${pl.songIds.size} 首内容", color = FizzTextMuted, fontSize = 12.sp)
+                                Text(text = "${pl.songIds.size} 首", color = FizzTextMuted, fontSize = 12.sp)
                             }
                             if (exists) {
                                 Icon(Icons.Rounded.Check, contentDescription = "已在歌单", tint = accentColor)
@@ -292,7 +293,7 @@ fun PlaylistNameDialog(
     var text by remember(initialValue) { mutableStateOf(initialValue) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF131B26),
+        containerColor = MaterialTheme.colorScheme.surface,
         titleContentColor = FizzTextPrimary,
         textContentColor = FizzTextSecondary,
         title = { Text(text = title, fontWeight = FontWeight.Bold) },
@@ -336,7 +337,7 @@ fun SleepTimerSheet(
     val options = listOf(null to "关闭定时", 15 to "15 分钟后暂停", 30 to "30 分钟后暂停", 45 to "45 分钟后暂停", 60 to "60 分钟后暂停")
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -353,7 +354,7 @@ fun SleepTimerSheet(
                     text = if (remainingSec != null) {
                         "睡眠定时（剩余 ${remainingSec / 60} 分 ${remainingSec % 60} 秒）"
                     } else {
-                        "睡眠定时关闭"
+                        "睡眠定时"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = FizzTextPrimary
@@ -365,7 +366,7 @@ fun SleepTimerSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x14FFFFFF))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable {
                             onSelectMinutes(minutes)
                             onDismiss()
@@ -395,7 +396,7 @@ fun FolderFilterSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -405,12 +406,12 @@ fun FolderFilterSheet(
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "本地扫描文件夹管理",
+                text = "扫描文件夹",
                 style = MaterialTheme.typography.titleMedium,
                 color = FizzTextPrimary
             )
             Text(
-                text = "取消勾选即可屏蔽微信语音、通话录音等干扰目录",
+                text = "仅扫描已选文件夹。取消勾选可隐藏其中的音频。",
                 color = FizzTextMuted,
                 fontSize = 13.sp
             )
@@ -418,7 +419,7 @@ fun FolderFilterSheet(
 
             if (folderCounts.isEmpty()) {
                 Text(
-                    text = "暂未扫描到本地音频目录，请先授权并扫描手机本地音乐。",
+                    text = "请先授权读取音频，再扫描本地音乐。",
                     color = FizzTextMuted,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 16.dp)
@@ -434,7 +435,7 @@ fun FolderFilterSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x12FFFFFF))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { onToggleFolder(folder) }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -479,7 +480,7 @@ fun WebDavConfigSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -493,10 +494,10 @@ fun WebDavConfigSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CloudQueue, contentDescription = null, tint = accentColor)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("WebDAV 网盘 / NAS 配置", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
+                Text("连接 WebDAV", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
             }
             Text(
-                text = "支持 Alist（挂载阿里/夸克/百度网盘）、坚果云、群晖/绿联/极空间 NAS，手机不占存储直接在线流播。",
+                text = "填写网盘或 NAS 的 WebDAV 地址，可指定一个音乐目录。",
                 color = FizzTextMuted,
                 fontSize = 12.sp
             )
@@ -509,7 +510,7 @@ fun WebDavConfigSheet(
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = accentColor)
                 )
             }
 
@@ -548,7 +549,7 @@ fun WebDavConfigSheet(
             feedback?.let { (ok, msg) ->
                 Text(
                     text = msg,
-                    color = if (ok) accentColor else Color(0xFFFF6B81),
+                    color = if (ok) accentColor else MaterialTheme.colorScheme.error,
                     fontSize = 13.sp
                 )
             }
@@ -569,15 +570,15 @@ fun WebDavConfigSheet(
                     }
                 },
                 enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF041014)),
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF041014))
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("保存并测试同步", fontWeight = FontWeight.Bold)
+                Text(if (enabled) "测试并保存" else "保存设置", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -603,7 +604,7 @@ fun SubsonicConfigSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -617,10 +618,10 @@ fun SubsonicConfigSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Dns, contentDescription = null, tint = accentColor)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Navidrome / Subsonic 配置", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
+                Text("连接 Navidrome / Subsonic", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
             }
             Text(
-                text = "连接自建 Navidrome、Airsonic、Gonic 等兼容 OpenSubsonic 的私人音乐服，支持高清专辑封面与完整点播。",
+                text = "使用音乐服务器的地址和账号连接曲库。",
                 color = FizzTextMuted,
                 fontSize = 12.sp
             )
@@ -633,7 +634,7 @@ fun SubsonicConfigSheet(
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = accentColor)
                 )
             }
 
@@ -655,7 +656,7 @@ fun SubsonicConfigSheet(
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("密码（加盐 Token 传输，不发明文）") },
+                label = { Text("服务器密码") },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -664,7 +665,7 @@ fun SubsonicConfigSheet(
             feedback?.let { (ok, msg) ->
                 Text(
                     text = msg,
-                    color = if (ok) accentColor else Color(0xFFFF6B81),
+                    color = if (ok) accentColor else MaterialTheme.colorScheme.error,
                     fontSize = 13.sp
                 )
             }
@@ -684,15 +685,15 @@ fun SubsonicConfigSheet(
                     }
                 },
                 enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF041014)),
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF041014))
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("保存并测试连接", fontWeight = FontWeight.Bold)
+                Text(if (enabled) "测试并保存" else "保存设置", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -717,7 +718,7 @@ fun AudioEffectSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -731,16 +732,16 @@ fun AudioEffectSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = accentColor)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("通勤声场 · 倍速降调与实时 EQ", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
+                Text("播放效果", style = MaterialTheme.typography.titleMedium, color = FizzTextPrimary)
             }
             Text(
-                text = "点击任意档位实时试听，无需退出即可对比人声与鼓点质感",
+                text = "调整后会应用到正在播放的歌曲。",
                 color = FizzTextMuted,
                 fontSize = 12.sp
             )
 
             // 1. 抖音风倍速与升降调氛围（0.85x 微醺降调 / 1.12x 通勤提速 / 1.2x 升调）
-            Text("节奏与升降调氛围", color = FizzTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("速度与音调", color = FizzTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 PlaybackVibePreset.entries.forEach { vibe ->
                     val active = vibe == selectedVibePreset
@@ -748,10 +749,10 @@ fun AudioEffectSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (active) accentColor.copy(alpha = 0.18f) else Color(0x12FFFFFF))
+                            .background(if (active) accentColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant)
                             .border(
                                 1.dp,
-                                if (active) accentColor.copy(alpha = 0.65f) else Color(0x18FFFFFF),
+                                if (active) accentColor.copy(alpha = 0.65f) else FizzGlassBorder,
                                 RoundedCornerShape(14.dp)
                             )
                             .clickable { onSelectVibePreset(vibe) }
@@ -775,7 +776,7 @@ fun AudioEffectSheet(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            Text("耳机实时调音均衡器 (EQ)", color = FizzTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("均衡器", color = FizzTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
 
             AudioEffectPreset.entries.forEach { preset ->
                 val active = preset == selectedPreset
@@ -783,10 +784,10 @@ fun AudioEffectSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (active) accentColor.copy(alpha = 0.16f) else Color(0x14FFFFFF))
+                        .background(if (active) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant)
                         .border(
                             1.dp,
-                            if (active) accentColor.copy(alpha = 0.6f) else Color(0x18FFFFFF),
+                            if (active) accentColor.copy(alpha = 0.6f) else FizzGlassBorder,
                             RoundedCornerShape(14.dp)
                         )
                         .clickable { onSelectPreset(preset) }
@@ -815,13 +816,13 @@ fun AudioEffectSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("护耳柔和淡入淡出", color = FizzTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("播放、暂停与切歌时 330ms 平滑过渡，告别突兀冲击", color = FizzTextMuted, fontSize = 11.sp)
+                    Text("音量渐变", color = FizzTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("播放、暂停和切歌时，在 0.33 秒内过渡音量。", color = FizzTextMuted, fontSize = 11.sp)
                 }
                 Switch(
                     checked = smoothAudioFade,
                     onCheckedChange = onToggleSmoothFade,
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = accentColor)
                 )
             }
 
@@ -830,13 +831,13 @@ fun AudioEffectSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("跨音源防爆音响度均衡", color = FizzTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("自动压限刺耳峰值并补偿偏弱音源，抹平音量落差", color = FizzTextMuted, fontSize = 11.sp)
+                    Text("响度均衡", color = FizzTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("减小不同歌曲之间的音量差。", color = FizzTextMuted, fontSize = 11.sp)
                 }
                 Switch(
                     checked = volumeNormalization,
                     onCheckedChange = onToggleVolumeNormalization,
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = accentColor)
                 )
             }
         }
@@ -858,7 +859,9 @@ fun CustomSourceConfigSheet(
     onDismiss: () -> Unit
 ) {
     val clipboardManager = LocalClipboardManager.current
-    var enabled by remember(initial) { mutableStateOf(initial.enabled || !initial.isConfigured) }
+    var enabled by remember(initial) {
+        mutableStateOf(initial.enabled || (initial.playlistUrl.isBlank() && initial.searchApiTemplate.isBlank()))
+    }
     var sourceName by remember(initial) { mutableStateOf(initial.sourceName) }
     var playlistUrl by remember(initial) { mutableStateOf(initial.playlistUrl) }
     var searchTemplate by remember(initial) { mutableStateOf(initial.searchApiTemplate) }
@@ -867,7 +870,7 @@ fun CustomSourceConfigSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -879,12 +882,12 @@ fun CustomSourceConfigSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "自定义音源 / 歌单订阅（MusicFree 架构）",
+                text = "自定义音源",
                 style = MaterialTheme.typography.titleMedium,
                 color = FizzTextPrimary
             )
             Text(
-                text = "支持复制链接 / JSON 配置 / M3U 歌单正文后一键导入，或选择手机里的 .m3u / .json 歌单文件。",
+                text = "可以粘贴歌单链接、导入配置，或从手机选择 M3U、JSON 文件。",
                 color = FizzTextMuted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
@@ -903,21 +906,8 @@ fun CustomSourceConfigSheet(
                         .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                         .clickable(enabled = !isBusy) {
                             val clipText = clipboardManager.getText()?.text.orEmpty()
-                            when (val parsed = ClipboardSourceParser.parseFromText(clipText, initial)) {
-                                is ImportedSourceResult.ReadyConfig -> {
-                                    enabled = true
-                                    sourceName = parsed.config.sourceName
-                                    if (!parsed.config.playlistUrl.startsWith("file:///memory")) {
-                                        playlistUrl = parsed.config.playlistUrl
-                                    }
-                                    searchTemplate = parsed.config.searchApiTemplate
-                                    onImportClipboardText(clipText) { ok, msg ->
-                                        feedback = ok to msg
-                                    }
-                                }
-                                is ImportedSourceResult.Invalid -> {
-                                    feedback = false to parsed.reason
-                                }
+                            onImportClipboardText(clipText) { ok, msg ->
+                                feedback = ok to msg
                             }
                         }
                         .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -926,14 +916,14 @@ fun CustomSourceConfigSheet(
                 ) {
                     Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("剪贴板一键导入", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("从剪贴板导入", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
 
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x16FFFFFF))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .border(1.dp, FizzGlassBorder, RoundedCornerShape(14.dp))
                         .clickable(enabled = !isBusy, onClick = onPickPlaylistFile)
                         .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -942,7 +932,7 @@ fun CustomSourceConfigSheet(
                 ) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = FizzTextPrimary, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("选 .m3u/.json 文件", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("选择歌单文件", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -968,7 +958,7 @@ fun CustomSourceConfigSheet(
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = FizzTextMuted, modifier = Modifier.size(13.dp))
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("复制当前音源配置口令（方便备份分享）", color = FizzTextMuted, fontSize = 11.sp)
+                    Text("复制当前配置", color = FizzTextMuted, fontSize = 11.sp)
                 }
             }
 
@@ -980,7 +970,7 @@ fun CustomSourceConfigSheet(
                 Switch(
                     checked = enabled,
                     onCheckedChange = { enabled = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = accentColor)
                 )
             }
 
@@ -1015,20 +1005,20 @@ fun CustomSourceConfigSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("自动同名换源播全曲", color = FizzTextPrimary, fontSize = 14.sp)
-                    Text("点播官方热歌榜时自动从自定义音源或私人云匹配完整版", color = FizzTextMuted, fontSize = 11.sp)
+                    Text("自动匹配完整歌曲", color = FizzTextPrimary, fontSize = 14.sp)
+                    Text("遇到试听片段时，在已连接的曲库中查找同名歌曲。", color = FizzTextMuted, fontSize = 11.sp)
                 }
                 Switch(
                     checked = autoUpgrade,
                     onCheckedChange = { autoUpgrade = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                    colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = accentColor)
                 )
             }
 
             feedback?.let { (ok, msg) ->
                 Text(
                     text = msg,
-                    color = if (ok) accentColor else Color(0xFFFF6B81),
+                    color = if (ok) accentColor else MaterialTheme.colorScheme.error,
                     fontSize = 13.sp
                 )
             }
@@ -1049,15 +1039,15 @@ fun CustomSourceConfigSheet(
                     }
                 },
                 enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF041014)),
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF041014))
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("保存并测试音源", fontWeight = FontWeight.Bold)
+                Text(if (enabled) "测试并保存" else "保存设置", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1078,7 +1068,7 @@ fun DislikedSongsSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -1096,7 +1086,7 @@ fun DislikedSongsSheet(
                     Icon(Icons.Rounded.HeartBroken, contentDescription = null, tint = accentColor)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "不感兴趣黑名单 (${dislikedSongs.size})",
+                        text = "不感兴趣 · ${dislikedSongs.size} 首",
                         style = MaterialTheme.typography.titleMedium,
                         color = FizzTextPrimary
                     )
@@ -1108,7 +1098,7 @@ fun DislikedSongsSheet(
                 }
             }
             Text(
-                text = "被屏蔽的歌曲不会再出现在推荐流与换一批结果中，随时可在此恢复。",
+                text = "恢复后，歌曲可以再次出现在推荐中。",
                 color = FizzTextMuted,
                 fontSize = 12.sp
             )
@@ -1116,7 +1106,7 @@ fun DislikedSongsSheet(
 
             if (dislikedSongs.isEmpty()) {
                 Text(
-                    text = "暂无被屏蔽的歌曲 · 在发现页点击红心右侧的「心碎」图标即可屏蔽不喜欢的曲目",
+                    text = "暂无被屏蔽的歌曲",
                     color = FizzTextMuted,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -1134,7 +1124,7 @@ fun DislikedSongsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x14FFFFFF))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .border(1.dp, FizzGlassBorder, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1205,7 +1195,7 @@ fun FullListenUpgradeSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -1217,12 +1207,12 @@ fun FullListenUpgradeSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "告别 30 秒 · 完整畅听方案",
+                text = "完整歌曲与音源",
                 style = MaterialTheme.typography.titleMedium,
                 color = FizzTextPrimary
             )
             Text(
-                text = "主流商业歌曲的官方公开接口仅开放 30 秒试听。任选以下任一方式即可无缝畅听完整歌曲：",
+                text = "部分在线歌曲提供试听片段。你也可以收听电台，或播放自己的完整曲库。",
                 color = FizzTextMuted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
@@ -1245,7 +1235,7 @@ fun FullListenUpgradeSheet(
                     Icon(Icons.Rounded.Radio, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isRadioMode) "① 24h 连续华语流行广播（当前播放中）" else "① 立即切到「24h 连续华语流行广播」",
+                        text = if (isRadioMode) "华语电台 · 正在播放" else "收听华语电台",
                         color = FizzTextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
@@ -1253,7 +1243,7 @@ fun FullListenUpgradeSheet(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "免下载、免找音源：直接连播音乐之声、AsiaFM 亚洲音乐台、891 高清音乐台等完整华语热歌，全程不断流。",
+                    text = "音乐之声、AsiaFM 亚洲音乐台等直播频道。",
                     color = FizzTextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 17.sp
@@ -1265,19 +1255,19 @@ fun FullListenUpgradeSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x14FFFFFF))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .border(1.dp, FizzGlassBorder, RoundedCornerShape(16.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "② 一键导入在线音源 / 歌单（MusicFree 模式）",
+                    text = "导入在线音源或歌单",
                     color = FizzTextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
                 Text(
-                    text = "复制 .m3u / .json 歌单链接、多行直链列表或带 {query} 的 JSON 接口地址，点下方一键导入并自动替换 30s 片段：",
+                    text = "支持 M3U、JSON 歌单、音频链接列表，以及含 {query} 的搜索接口。",
                     color = FizzTextMuted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp
@@ -1293,27 +1283,27 @@ fun FullListenUpgradeSheet(
                                 importFeedback = ok to msg
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF041014)),
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = MaterialTheme.colorScheme.onPrimary),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text("粘贴一键导入", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("粘贴导入", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = onPickPlaylistFile,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0x24FFFFFF), contentColor = FizzTextPrimary),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = FizzTextPrimary),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text("选歌单文件", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("选择文件", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Text(
-                    text = "手动填写或编辑自定义音源接口 >",
+                    text = "编辑音源设置",
                     color = accentColor,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1325,7 +1315,7 @@ fun FullListenUpgradeSheet(
                 importFeedback?.let { (ok, msg) ->
                     Text(
                         text = msg,
-                        color = if (ok) accentColor else Color(0xFFFF6B81),
+                        color = if (ok) accentColor else MaterialTheme.colorScheme.error,
                         fontSize = 12.sp
                     )
                 }
@@ -1336,13 +1326,13 @@ fun FullListenUpgradeSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x14FFFFFF))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .border(1.dp, FizzGlassBorder, RoundedCornerShape(16.dp))
                     .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "③ 本地热歌包 / 网盘直连（当前已接入 $totalUserFullSongs 首全曲）",
+                    text = "本地与网盘 · $totalUserFullSongs 首",
                     color = FizzTextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
@@ -1355,7 +1345,7 @@ fun FullListenUpgradeSheet(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0x1AFFFFFF))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable {
                                 onScanLocalMusic()
                                 onDismiss()
@@ -1366,13 +1356,13 @@ fun FullListenUpgradeSheet(
                     ) {
                         Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text("扫描本地 MP3", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("扫描本地音乐", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0x1AFFFFFF))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable {
                                 onDismiss()
                                 onOpenWebDavConfig()
@@ -1383,7 +1373,7 @@ fun FullListenUpgradeSheet(
                     ) {
                         Icon(Icons.Rounded.CloudQueue, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text("挂载 WebDAV 网盘", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("连接 WebDAV", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -1392,13 +1382,13 @@ fun FullListenUpgradeSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("只播完整全曲（隐藏所有 30 秒试听）", color = FizzTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("开启后推荐流仅播放你的完整歌曲与内置全长曲目", color = FizzTextMuted, fontSize = 11.sp)
+                        Text("只播完整歌曲", color = FizzTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("跳过试听片段，保留完整歌曲和电台。", color = FizzTextMuted, fontSize = 11.sp)
                     }
                     Switch(
                         checked = onlyFullTracks,
                         onCheckedChange = onToggleOnlyFullTracks,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF041014), checkedTrackColor = accentColor)
+                        colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = accentColor)
                     )
                 }
             }
@@ -1420,23 +1410,24 @@ fun AudioQualitySheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "音质与声场切换",
+                text = "音质与声场",
                 style = MaterialTheme.typography.titleLarge,
                 color = FizzTextPrimary
             )
             Text(
-                text = "切换即时生效：自动优选对应码率直链 + 硬件级 EQ / Virtualizer 声场调校",
+                text = "实际音质取决于音源，声场效果取决于设备支持。",
                 color = FizzTextMuted,
                 fontSize = 12.sp
             )
@@ -1449,7 +1440,7 @@ fun AudioQualitySheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isSelected) accentColor.copy(alpha = 0.16f) else Color(0x14FFFFFF))
+                        .background(if (isSelected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant)
                         .border(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) accentColor.copy(alpha = 0.72f) else FizzGlassBorder,
@@ -1473,7 +1464,7 @@ fun AudioQualitySheet(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = tier.shortBadge,
-                                color = if (isSelected) Color(0xFF041014) else accentColor,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else accentColor,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
@@ -1484,8 +1475,8 @@ fun AudioQualitySheet(
                             if (locked) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "登录解锁",
-                                    color = Color(0xFFFF6B9D),
+                                    text = "需登录",
+                                    color = FizzTextSecondary,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )

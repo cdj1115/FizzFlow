@@ -3,6 +3,8 @@ package com.fizzflow.music.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -55,7 +56,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -72,14 +72,14 @@ import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 private enum class AuthTab(val label: String) {
-    JWT_ACCOUNT("云汐 / 开源JWT"),
-    GITHUB("GitHub 直连"),
+    JWT_ACCOUNT("本机账号"),
+    GITHUB("GitHub"),
     QQ_PHONE("QQ / 手机号")
 }
 
 /**
  * 拟真 + 真实联网多渠道登录弹窗：
- * 1. 云汐 / 开源 JWT：支持本地 Room PBKDF2-HMAC-SHA256 注册/登录 + DummyJSON 真实 JWT 体验账号（emilys / emilyspass）
+ * 1. 沿听 / 开源 JWT：支持本地 Room PBKDF2-HMAC-SHA256 注册/登录 + DummyJSON 真实 JWT 体验账号（emilys / emilyspass）
  * 2. GitHub REST API 直连：输入用户名拉取真实公开头像，或填 PAT 调用 /user 校验
  * 3. QQ / 手机号：实时预览 QQ 官方高清头像 CDN（q1.qlogo.cn）+ 算式校验，及手机号验证码演示流程
  */
@@ -92,6 +92,7 @@ fun LoginSheet(
     externalError: String?,
     onClearError: () -> Unit,
     onJwtLogin: (username: String, password: String) -> Unit,
+    onDemoLogin: () -> Unit,
     onJwtRegister: (username: String, password: String, nickname: String) -> Unit,
     onGitHubLogin: (username: String, pat: String) -> Unit,
     onQqLogin: (qqNumber: String, nickname: String) -> Unit,
@@ -102,7 +103,7 @@ fun LoginSheet(
     var agreedTerms by remember { mutableStateOf(true) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    // Tab 1: 云汐 / DummyJSON JWT
+    // Tab 1: 沿听 / DummyJSON JWT
     var isRegisterMode by remember { mutableStateOf(false) }
     var jwtUser by remember { mutableStateOf("") }
     var jwtPass by remember { mutableStateOf("") }
@@ -135,7 +136,7 @@ fun LoginSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E141D),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = FizzTextPrimary
     ) {
         Column(
@@ -146,29 +147,18 @@ fun LoginSheet(
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.2f))
-                    .border(1.dp, accentColor.copy(alpha = 0.55f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Headphones, contentDescription = null, tint = accentColor, modifier = Modifier.size(28.dp))
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "登录云汐音乐",
+                text = "登录沿听",
                 style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.fillMaxWidth(),
                 color = FizzTextPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = reasonSubtitle,
                 color = FizzTextSecondary,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center
+                fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -178,7 +168,7 @@ fun LoginSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -199,13 +189,13 @@ fun LoginSheet(
                                 localError = null
                                 onClearError()
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = tab.label,
                             color = if (selected) accentColor else FizzTextSecondary,
-                            fontSize = 11.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
@@ -227,7 +217,7 @@ fun LoginSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (isRegisterMode) "注册本地加密账号 (PBKDF2)" else "账号密码登录 (本地JWT / DummyJSON)",
+                                text = if (isRegisterMode) "注册本地账号" else "登录本机账号",
                                 color = FizzTextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -257,20 +247,22 @@ fun LoginSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "开源 JWT 体验：emilys / emilyspass",
+                                    text = "DummyJSON 公开演示账号",
                                     color = FizzTextPrimary,
                                     fontSize = 11.5.sp
                                 )
                                 Text(
-                                    text = "一键填入",
+                                    text = "体验演示",
                                     color = accentColor,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clickable {
-                                        jwtUser = "emilys"
-                                        jwtPass = "emilyspass"
-                                        localError = null
-                                        onClearError()
+                                    modifier = Modifier.clickable(enabled = !isSubmitting) {
+                                        if (agreedTerms) {
+                                            localError = null
+                                            onDemoLogin()
+                                        } else {
+                                            localError = "请先勾选下方说明"
+                                        }
                                     }
                                 )
                             }
@@ -284,7 +276,7 @@ fun LoginSheet(
                                 onClearError()
                             },
                             label = { Text("用户名") },
-                            placeholder = { Text("字母/数字，如 yunxi_user") },
+                            placeholder = { Text("字母或数字") },
                             leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = accentColor) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -295,7 +287,7 @@ fun LoginSheet(
                             OutlinedTextField(
                                 value = jwtNick,
                                 onValueChange = { jwtNick = it },
-                                label = { Text("展示昵称（可选）") },
+                                label = { Text("昵称（可选）") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -319,7 +311,7 @@ fun LoginSheet(
                         )
 
                         AuthSubmitButton(
-                            label = if (isRegisterMode) "加密注册并签发 JWT" else "验证登录",
+                            label = if (isRegisterMode) "注册账号" else "登录",
                             accentColor = accentColor,
                             isSubmitting = isSubmitting
                         ) {
@@ -340,7 +332,7 @@ fun LoginSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "直连官方 GitHub REST API 拉取真实头像与账号信息",
+                            text = "输入用户名可使用公开头像。填写令牌可验证账号。",
                             color = FizzTextSecondary,
                             fontSize = 12.sp
                         )
@@ -353,8 +345,7 @@ fun LoginSheet(
                                 onClearError()
                             },
                             label = { Text("GitHub 用户名") },
-                            placeholder = { Text("例如 cdj1115") },
-                            leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, tint = Color(0xFF8B5CF6)) },
+                            leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, tint = accentColor) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -368,8 +359,8 @@ fun LoginSheet(
                                 onClearError()
                             },
                             label = { Text("Personal Access Token（可选）") },
-                            placeholder = { Text("填写则调用 /user 实时鉴权") },
-                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, tint = Color(0xFF8B5CF6)) },
+                            placeholder = { Text("仅用于此次验证") },
+                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, tint = accentColor) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -378,7 +369,7 @@ fun LoginSheet(
 
                         AuthSubmitButton(
                             label = "连接 GitHub 账号",
-                            accentColor = Color(0xFF8B5CF6),
+                            accentColor = accentColor,
                             isSubmitting = isSubmitting
                         ) {
                             if (!agreedTerms) {
@@ -402,8 +393,8 @@ fun LoginSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF12B7F5).copy(alpha = 0.08f))
-                                .border(1.dp, Color(0xFF12B7F5).copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                .background(accentColor.copy(alpha = 0.08f))
+                                .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -412,8 +403,8 @@ fun LoginSheet(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF101824))
-                                    .border(1.5.dp, Color(0xFF12B7F5).copy(alpha = 0.7f), CircleShape),
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(1.5.dp, accentColor.copy(alpha = 0.7f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (previewUrl != null) {
@@ -427,18 +418,18 @@ fun LoginSheet(
                                         modifier = Modifier.size(48.dp)
                                     )
                                 } else {
-                                    Icon(Icons.Rounded.Forum, contentDescription = null, tint = Color(0xFF12B7F5), modifier = Modifier.size(22.dp))
+                                    Icon(Icons.Rounded.Forum, contentDescription = null, tint = accentColor, modifier = Modifier.size(22.dp))
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (validQq) "已直连 QQ 高清头像" else "输入 QQ 号实时预览真实头像",
+                                    text = if (validQq) "QQ 头像预览" else "输入 QQ 号可预览头像",
                                     color = FizzTextPrimary,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "通过 q1.qlogo.cn 公开 CDN 实时加载",
+                                    text = "头像来自 QQ 公开服务",
                                     color = FizzTextMuted,
                                     fontSize = 11.sp
                                 )
@@ -461,7 +452,7 @@ fun LoginSheet(
                             OutlinedTextField(
                                 value = qqNick,
                                 onValueChange = { qqNick = it },
-                                label = { Text("昵称(可选)") },
+                                label = { Text("昵称（可选）") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
@@ -499,8 +490,8 @@ fun LoginSheet(
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF12B7F5),
-                                    contentColor = Color(0xFF041014)
+                                    containerColor = accentColor,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.height(52.dp)
@@ -584,7 +575,7 @@ fun LoginSheet(
                             ) {
                                 Text("演示验证码：$demoCode", color = FizzTextPrimary, fontSize = 12.sp)
                                 Text(
-                                    text = "一键填入",
+                                    text = "填入",
                                     color = accentColor,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -609,7 +600,7 @@ fun LoginSheet(
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accentColor,
-                                contentColor = Color(0xFF041014)
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -626,7 +617,7 @@ fun LoginSheet(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = err,
-                    color = Color(0xFFFF6B81),
+                    color = MaterialTheme.colorScheme.error,
                     fontSize = 12.sp,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -635,19 +626,24 @@ fun LoginSheet(
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = agreedTerms,
+                    role = Role.Checkbox,
+                    onValueChange = { agreedTerms = it }
+                ).padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(
                     checked = agreedTerms,
-                    onCheckedChange = { agreedTerms = it },
+                    onCheckedChange = null,
                     colors = CheckboxDefaults.colors(checkedColor = accentColor)
                 )
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "说明：GitHub API、DummyJSON JWT 与 QQ 头像 CDN 为真实联网公开接口；本地账号采用 Room + PBKDF2 加盐哈希；手机号短信验证码为离线演示模式。",
+                    text = "我了解登录方式的区别。本机账号保存在此设备。GitHub、QQ 头像和演示账号需联网，手机号验证仅在本机演示。",
                     color = FizzTextMuted,
-                    fontSize = 10.5.sp,
-                    lineHeight = 14.sp
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
                 )
             }
         }
@@ -666,7 +662,7 @@ private fun AuthSubmitButton(
         enabled = !isSubmitting,
         colors = ButtonDefaults.buttonColors(
             containerColor = accentColor,
-            contentColor = Color(0xFF041014)
+            contentColor = MaterialTheme.colorScheme.onPrimary
         ),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
@@ -677,10 +673,10 @@ private fun AuthSubmitButton(
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 strokeWidth = 2.dp,
-                color = Color(0xFF041014)
+                color = MaterialTheme.colorScheme.onPrimary
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("正在核验...", fontWeight = FontWeight.Bold)
+            Text("正在核验…", fontWeight = FontWeight.Bold)
         } else {
             Text(label, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
         }

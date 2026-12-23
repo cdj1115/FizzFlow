@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "favorites")
@@ -109,6 +110,65 @@ data class RegisteredAccountEntity(
 @Dao
 interface FizzFlowDao {
 
+    @Query("SELECT * FROM saved_songs")
+    fun observeSavedSongs(): Flow<List<SavedSongEntity>>
+
+    @Query("SELECT * FROM saved_songs WHERE id = :songId")
+    suspend fun getSavedSong(songId: String): SavedSongEntity?
+
+    @Query("""SELECT songId FROM favorites UNION SELECT songId FROM playlist_songs
+        UNION SELECT songId FROM (SELECT songId FROM recent_plays ORDER BY playedAtMs DESC, rowid DESC LIMIT 50)
+        EXCEPT SELECT id FROM saved_songs""")
+    fun observeMissingSongIds(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun backfillSongs(songs: List<SavedSongEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSong(song: SavedSongEntity)
+
+    @Transaction
+    suspend fun saveFavorite(favorite: FavoriteEntity, song: SavedSongEntity?) {
+        if (song != null) saveSong(song)
+        addFavorite(favorite)
+    }
+
+    @Transaction
+    suspend fun deleteFavoriteAndClean(songId: String) {
+        removeFavorite(songId)
+        removeUnreferencedSongs()
+    }
+
+    @Transaction
+    suspend fun savePlaylistSong(ref: PlaylistSongCrossRef, song: SavedSongEntity?) {
+        if (song != null) saveSong(song)
+        addSongToPlaylist(ref)
+    }
+
+    @Transaction
+    suspend fun deletePlaylistAndClean(playlistId: Long) {
+        deletePlaylist(playlistId)
+        removeUnreferencedSongs()
+    }
+
+    @Transaction
+    suspend fun deletePlaylistSongAndClean(playlistId: Long, songId: String) {
+        removeSongFromPlaylist(playlistId, songId)
+        removeUnreferencedSongs()
+    }
+
+    @Query("""DELETE FROM saved_songs WHERE id NOT IN
+        (SELECT songId FROM favorites UNION SELECT songId FROM playlist_songs
+        UNION SELECT songId FROM (SELECT songId FROM recent_plays ORDER BY playedAtMs DESC, rowid DESC LIMIT 50))""")
+    suspend fun removeUnreferencedSongs()
+
+    @Transaction
+    suspend fun saveRecentPlay(recent: RecentPlayEntity, song: SavedSongEntity) {
+        saveSong(song)
+        recordRecentPlay(recent)
+        removeUnreferencedSongs()
+    }
+
     @Query("SELECT songId FROM favorites ORDER BY addedAtMs DESC")
     fun observeFavoriteIds(): Flow<List<String>>
 
@@ -139,7 +199,7 @@ interface FizzFlowDao {
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: String)
 
-    @Query("SELECT songId FROM recent_plays ORDER BY playedAtMs DESC LIMIT 50")
+    @Query("SELECT songId FROM recent_plays ORDER BY playedAtMs DESC, rowid DESC LIMIT 50")
     fun observeRecentSongIds(): Flow<List<String>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

@@ -15,8 +15,13 @@ import com.fizzflow.music.data.source.MusicRepository
 import com.fizzflow.music.data.source.RadioMusicSource
 import com.fizzflow.music.data.source.SubsonicMusicSource
 import com.fizzflow.music.data.source.WebDavMusicSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class FizzFlowApp : Application() {
+
+    internal val playbackWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     lateinit var preferencesRepository: PreferencesRepository
         private set

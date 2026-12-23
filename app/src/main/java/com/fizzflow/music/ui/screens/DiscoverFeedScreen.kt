@@ -1,110 +1,65 @@
 package com.fizzflow.music.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.HeartBroken
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.fizzflow.music.model.AudioEffectPreset
-import com.fizzflow.music.model.AudioQualityTier
+import com.fizzflow.music.ui.components.PlayerCover
+import com.fizzflow.music.R
 import com.fizzflow.music.model.FeedChannel
-import com.fizzflow.music.model.LrcParser
-import com.fizzflow.music.model.PlaybackRepeatMode
-import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Song
-import com.fizzflow.music.model.SourceType
 import com.fizzflow.music.model.formatDuration
 import com.fizzflow.music.ui.FizzFlowUiState
-import com.fizzflow.music.ui.components.CircularProgressVinylDisc
-import com.fizzflow.music.ui.components.FloatingHeartOverlay
-import com.fizzflow.music.ui.components.HeartBurst
 import com.fizzflow.music.ui.components.LyricsView
-import com.fizzflow.music.ui.components.MiniEqualizerBars
-import com.fizzflow.music.ui.theme.FizzLikePink
+import com.fizzflow.music.ui.components.SlimMusicScrubber
 import com.fizzflow.music.ui.theme.FizzTextMuted
 import com.fizzflow.music.ui.theme.FizzTextPrimary
 import com.fizzflow.music.ui.theme.FizzTextSecondary
 import com.fizzflow.music.util.ChineseTextNormalizer
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlin.random.Random
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 
-/**
- * Tab 1 — 发现（微泡音乐 2.0 极简通透版）：
- * - 顶部单行极简栏：左「≡ 当前听歌模式」滑出左侧模式抽屉，右「定时 + 搜索放大镜」
- * - 中央：黑胶流光圆形旋转写真照 + 无框浮动歌词行
- * - 底部：歌名与免费标签 + 极简操作行 + 2.5dp 极细流光进度条（播控圆环已优雅融合进底部导航中央）
- */
+internal suspend fun observePagerSelections(pages: Flow<Int>, currentIndex: () -> Int, select: (Int) -> Unit) {
+    // A newly installed queue can initially report the previous queue's settled page.
+    pages.drop(1).collect { page -> if (page != currentIndex()) select(page) }
+}
+
 @Composable
 fun DiscoverFeedScreen(
     state: FizzFlowUiState,
@@ -115,6 +70,8 @@ fun DiscoverFeedScreen(
     onToggleRadioMode: () -> Unit,
     onOpenFullListenHub: () -> Unit,
     onSelectTrackAt: (Int) -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onCycleRepeatMode: () -> Unit,
@@ -133,658 +90,143 @@ fun DiscoverFeedScreen(
     onGoToLibrary: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val queue = state.playback.queue
-    val currentIndex = state.playback.currentIndex
-    val isLoggedIn = state.preferences.account.isLoggedIn
-    val isRadioMode = state.activeChannel is FeedChannel.OnlineRadio ||
-        state.playback.currentSong?.isLiveStream == true
-    var showLyricsMode by remember { mutableStateOf(false) }
-    val heartBursts = remember { mutableStateListOf<HeartBurst>() }
-    var nextBurstId by remember { mutableLongStateOf(1L) }
-
-    Box(modifier = modifier.fillMaxSize()) {
-        if (queue.isEmpty()) {
-            EmptyFeedPlaceholder(
-                isLoading = state.isLoadingPop,
-                accentColor = accentColor,
-                onRefreshBatch = onRefreshBatch,
-                onGoToLibrary = onGoToLibrary
-            )
-        } else {
-            val pagerState = rememberPagerState(
-                initialPage = currentIndex.coerceIn(0, queue.lastIndex),
-                pageCount = { queue.size }
-            )
-
-            LaunchedEffect(currentIndex, state.playback.queueVersion, queue.size) {
-                if (currentIndex in queue.indices && pagerState.currentPage != currentIndex) {
-                    if (kotlin.math.abs(pagerState.currentPage - currentIndex) <= 2) {
-                        pagerState.animateScrollToPage(currentIndex)
-                    } else {
-                        pagerState.scrollToPage(currentIndex)
-                    }
-                }
-            }
-
-            LaunchedEffect(pagerState, state.playback.queueVersion) {
-                snapshotFlow { pagerState.settledPage }
-                    .distinctUntilChanged()
-                    .collect { settled ->
-                        if (settled in queue.indices && settled != state.playback.currentIndex) {
-                            onSelectTrackAt(settled)
-                        }
-                    }
-            }
-
-            VerticalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 1
-            ) { page ->
-                val song = queue[page]
-                val isCurrentPage = page == currentIndex
-                val isFavorite = state.favoriteIds.contains(song.id)
-
-                DiscoverSongPage(
-                    song = song,
-                    isCurrentPage = isCurrentPage,
-                    isLoggedIn = isLoggedIn,
-                    isPlaying = isCurrentPage && state.playback.isPlaying,
-                    isBuffering = isCurrentPage && state.playback.isBuffering,
-                    positionMs = if (isCurrentPage) state.playback.positionMs else 0L,
-                    durationMs = if (isCurrentPage && state.playback.durationMs > 0L) {
-                        state.playback.durationMs
-                    } else {
-                        song.durationMs
-                    },
-                    lyrics = if (isCurrentPage) state.currentLyrics else emptyList(),
-                    lyricsSourceLabel = if (isCurrentPage) state.currentLyricsSource else null,
-                    lyricOffsetMs = if (isCurrentPage) state.currentLyricOffsetMs else 0L,
-                    liveNowPlayingTitle = if (isCurrentPage) state.playback.liveNowPlayingTitle else null,
-                    isLoadingLyrics = isCurrentPage && state.isLoadingLyrics,
-                    audioEffectPreset = state.preferences.audioEffectPreset,
-                    playbackVibePreset = state.preferences.playbackVibePreset,
-                    audioQualityTier = state.preferences.audioQualityTier,
-                    simplifyChinese = state.preferences.autoSimplifyChinese,
-                    isFavorite = isFavorite,
-                    showLyricsMode = showLyricsMode && !song.isLiveStream,
-                    repeatMode = state.preferences.repeatMode,
-                    accentColor = accentColor,
-                    onToggleLyricsMode = {
-                        if (!song.isLiveStream) {
-                            showLyricsMode = !showLyricsMode
-                        }
-                    },
-                    onToggleSimplifyChinese = onToggleSimplifyChinese,
-                    onAdjustLyricOffset = onAdjustLyricOffset,
-                    onOpenFullListenHub = onOpenFullListenHub,
-                    onToggleRadioMode = onToggleRadioMode,
-                    onDoubleTapAt = { tapOffset ->
-                        heartBursts.add(
-                            HeartBurst(
-                                id = nextBurstId++,
-                                offset = tapOffset,
-                                rotationDeg = Random.nextFloat() * 28f - 14f
-                            )
-                        )
-                        onDoubleTapLike(song.id)
-                    },
-                    onNext = onNext,
-                    onSeekTo = onSeekTo,
-                    onCycleRepeatMode = onCycleRepeatMode,
-                    onToggleFavorite = { onToggleFavorite(song.id) },
-                    onDislikeSong = { onDislikeSong(song) },
-                    onOpenQueue = onOpenQueue,
-                    onOpenAddToPlaylist = { onOpenAddToPlaylist(song) },
-                    onOpenAudioEffect = onOpenAudioEffect,
-                    onOpenQualitySheet = onOpenQualitySheet,
-                    onOpenLyricsSearch = onOpenLyricsSearch,
-                    onOpenLogin = onOpenLogin
-                )
-            }
-        }
-
-        // 顶部单行极简导航栏：左「≡ 听歌模式 + 跳动声波」，右「整首翻唱 + 连续听 + 换一批 + 定时 + 搜索」
-        DiscoverTopBar(
-            modeLabel = when {
-                isRadioMode -> "连续广播"
-                state.coverOnlyMode -> "整首翻唱"
-                else -> state.activeScene.label
-            },
-            isPlaying = state.playback.isPlaying,
-            isLoadingPop = state.isLoadingPop,
-            isLoggedIn = isLoggedIn,
-            isRadioMode = isRadioMode,
-            coverOnlyMode = state.coverOnlyMode,
-            sleepTimerRemainingSec = state.sleepTimerRemainingSec,
-            accentColor = accentColor,
-            onOpenModeDrawer = onOpenModeDrawer,
-            onRefreshBatch = onRefreshBatch,
-            onToggleCoverOnly = onToggleCoverOnly,
-            onToggleRadioMode = onToggleRadioMode,
-            onOpenSleepTimer = onOpenSleepTimer,
-            onOpenLogin = onOpenLogin,
-            onOpenSearch = onGoToLibrary,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
-
-        FloatingHeartOverlay(
-            bursts = heartBursts,
-            onBurstFinished = { id -> heartBursts.removeAll { it.id == id } }
-        )
+    val playback = state.playback
+    val queue = playback.queue
+    val current = playback.currentSong
+    val isRadio = current?.isLiveStream == true || state.activeChannel is FeedChannel.OnlineRadio
+    val mode = when {
+        isRadio -> "连续广播"
+        state.coverOnlyMode -> "整首翻唱"
+        else -> state.activeScene.label
     }
-}
+    var lyricsVisible by rememberSaveable { mutableStateOf(false) }
 
-@Composable
-private fun DiscoverTopBar(
-    modeLabel: String,
-    isPlaying: Boolean,
-    isLoadingPop: Boolean,
-    isLoggedIn: Boolean,
-    isRadioMode: Boolean,
-    coverOnlyMode: Boolean,
-    sleepTimerRemainingSec: Int?,
-    accentColor: Color,
-    onOpenModeDrawer: () -> Unit,
-    onRefreshBatch: () -> Unit,
-    onToggleCoverOnly: () -> Unit,
-    onToggleRadioMode: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onOpenLogin: () -> Unit,
-    onOpenSearch: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        // 左侧「≡ 当前模式」入口，点击拉出左侧听歌模式抽屉
+    Column(modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(18.dp))
-                .clickable(onClick = onOpenModeDrawer)
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+            Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Menu,
-                contentDescription = "打开听歌模式",
-                tint = FizzTextPrimary,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = modeLabel,
-                color = FizzTextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (isPlaying) {
-                Spacer(modifier = Modifier.width(8.dp))
-                MiniEqualizerBars(isPlaying = true, color = accentColor)
-            }
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!isLoggedIn) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(accentColor.copy(alpha = 0.22f))
-                        .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                        .clickable(onClick = onOpenLogin)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, tint = accentColor, modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("登录", color = accentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (!isRadioMode) {
-                // 一键切换「整首翻唱」模式（全部 3–5 分钟非原唱完整翻唱）
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (coverOnlyMode) accentColor.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f))
-                        .border(
-                            width = 1.dp,
-                            color = if (coverOnlyMode) accentColor.copy(alpha = 0.72f) else Color.Transparent,
-                            shape = RoundedCornerShape(16.dp)
-                        )
-                        .clickable(onClick = onToggleCoverOnly)
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "整首翻唱",
-                        color = if (coverOnlyMode) accentColor else FizzTextPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = if (coverOnlyMode) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
-            }
-
-            // 一键切换「24h 连续流行广播（全程完整歌不中断）」与「点播模式」
+            Icon(painterResource(R.drawable.yanting_mark), null, Modifier.size(37.dp), tint = Color(0xFFFF8352))
+            Spacer(Modifier.width(3.dp))
+            Text("沿听", color = FizzTextPrimary, fontSize = 29.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.8).sp)
+            Spacer(Modifier.width(12.dp))
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (isRadioMode) accentColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
-                    .border(
-                        width = 1.dp,
-                        color = if (isRadioMode) accentColor.copy(alpha = 0.65f) else Color.Transparent,
-                        shape = RoundedCornerShape(16.dp)
-                    )
-                    .clickable(onClick = onToggleRadioMode)
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                Modifier.heightIn(min = 44.dp).weight(1f).wrapContentWidth(Alignment.Start)
+                    .clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "选择听歌模式", onClick = onOpenModeDrawer)
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Radio,
-                    contentDescription = "连续流行广播",
-                    tint = accentColor,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = if (isRadioMode) "切回点播" else "连续听",
-                    color = if (isRadioMode) accentColor else FizzTextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = if (isRadioMode) FontWeight.Bold else FontWeight.Medium
-                )
+                Text(mode, Modifier.weight(1f, fill = false).widthIn(max = 112.dp), color = FizzTextSecondary, fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = FizzTextMuted, modifier = Modifier.size(17.dp))
             }
-
-            if (!isRadioMode) {
-                // 一键「换一批」抖音/华语新鲜热歌
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .clickable(enabled = !isLoadingPop, onClick = onRefreshBatch)
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Autorenew,
-                        contentDescription = "换一批热歌",
-                        tint = accentColor,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = if (isLoadingPop) "加载中" else "换一批",
-                        color = FizzTextPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            if (sleepTimerRemainingSec != null) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .clickable(onClick = onOpenSleepTimer)
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Timer, contentDescription = "睡眠定时", tint = accentColor, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "${sleepTimerRemainingSec / 60}:${"%02d".format(sleepTimerRemainingSec % 60)}",
-                        color = accentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            } else {
-                IconButton(onClick = onOpenSleepTimer, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Timer,
-                        contentDescription = "睡眠定时",
-                        tint = FizzTextPrimary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-
-            IconButton(onClick = onOpenSearch, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "搜索歌曲",
-                    tint = FizzTextPrimary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoverSongPage(
-    song: Song,
-    isCurrentPage: Boolean,
-    isLoggedIn: Boolean,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    lyrics: List<com.fizzflow.music.model.LyricLine>,
-    lyricsSourceLabel: String?,
-    lyricOffsetMs: Long,
-    liveNowPlayingTitle: String?,
-    isLoadingLyrics: Boolean,
-    audioEffectPreset: AudioEffectPreset,
-    playbackVibePreset: PlaybackVibePreset,
-    audioQualityTier: AudioQualityTier,
-    simplifyChinese: Boolean,
-    isFavorite: Boolean,
-    showLyricsMode: Boolean,
-    repeatMode: PlaybackRepeatMode,
-    accentColor: Color,
-    onToggleLyricsMode: () -> Unit,
-    onToggleSimplifyChinese: () -> Unit,
-    onAdjustLyricOffset: (Long) -> Unit,
-    onOpenFullListenHub: () -> Unit,
-    onToggleRadioMode: () -> Unit,
-    onDoubleTapAt: (androidx.compose.ui.geometry.Offset) -> Unit,
-    onNext: () -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onCycleRepeatMode: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onDislikeSong: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenAddToPlaylist: () -> Unit,
-    onOpenAudioEffect: () -> Unit,
-    onOpenQualitySheet: () -> Unit,
-    onOpenLyricsSearch: () -> Unit,
-    onOpenLogin: () -> Unit
-) {
-    val infinite = rememberInfiniteTransition(label = "coverBreath")
-    val breathScale by infinite.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.022f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breathScale"
-    )
-
-    var previewFraction by remember(song.id) { mutableStateOf<Float?>(null) }
-
-    val safeDuration = durationMs.coerceAtLeast(1L)
-    val displayPositionMs = previewFraction?.let { (it * safeDuration).toLong() }
-        ?: positionMs.coerceIn(0L, safeDuration)
-    val progressFraction = previewFraction
-        ?: (displayPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(top = 64.dp, bottom = 84.dp, start = 22.dp, end = 22.dp)
-    ) {
-        // 中央主舞台：360° 环绕圆形进度条黑胶写真唱盘 或 全屏滚动歌词（彻底移除下方冗余提示文字框）
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .pointerInput(song.id) {
-                    detectTapGestures(
-                        onTap = { onToggleLyricsMode() },
-                        onDoubleTap = { offset -> onDoubleTapAt(offset) }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            AnimatedContent(
-                targetState = showLyricsMode,
-                transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(220)) },
-                label = "coverOrLyrics"
-            ) { lyricsVisible ->
-                if (lyricsVisible) {
-                    LyricsView(
-                        lyrics = lyrics,
-                        lyricsSourceLabel = lyricsSourceLabel,
-                        isLoadingLyrics = isLoadingLyrics,
-                        positionMs = displayPositionMs,
-                        lyricOffsetMs = lyricOffsetMs,
-                        simplifyChinese = simplifyChinese,
-                        accentColor = accentColor,
-                        onSeekTo = onSeekTo,
-                        onAdjustLyricOffset = onAdjustLyricOffset,
-                        onToggleSimplifyChinese = onToggleSimplifyChinese,
-                        onOpenLyricsSearch = onOpenLyricsSearch,
-                        onExitLyrics = onToggleLyricsMode
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.84f)
-                                .widthIn(max = 336.dp)
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    val s = if (isPlaying) breathScale else 0.97f
-                                    scaleX = s
-                                    scaleY = s
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressVinylDisc(
-                                songKey = song.id,
-                                artworkUri = song.artworkUri,
-                                isPlaying = isPlaying,
-                                isLiveStream = song.isLiveStream,
-                                progressFraction = progressFraction,
-                                accentColor = accentColor,
-                                onPreviewChange = { previewFraction = it },
-                                onSeekCommit = { frac ->
-                                    if (isCurrentPage && !song.isLiveStream) {
-                                        onSeekTo((frac * safeDuration).toLong())
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            // 拖拽圆环进度时在唱盘中央浮现极简时间胶囊
-                            if (previewFraction != null && !song.isLiveStream) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xD80A0F18))
-                                        .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "${formatDuration(displayPositionMs)} / ${formatDuration(safeDuration)}",
-                                        color = FizzTextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+            PlayerIcon(Icons.Rounded.Search, "搜索音乐", onGoToLibrary)
+            var menu by remember { mutableStateOf<PlayerMenu?>(null) }
+            Box {
+                PlayerIcon(Icons.Rounded.MoreHoriz, "更多播放选项", { menu = PlayerMenu.MAIN })
+                DropdownMenu(expanded = menu != null, onDismissRequest = { menu = null },
+                    modifier = Modifier.widthIn(min = 195.dp).heightIn(max = 440.dp)) {
+                    fun runAction(action: () -> Unit) {
+                        menu = null
+                        action()
+                    }
+                    when (menu) {
+                        PlayerMenu.MAIN -> {
+                            MenuChoice("换一批推荐", Icons.Rounded.Refresh, enabled = !state.isLoadingPop) { runAction(onRefreshBatch) }
+                            MenuChoice(if (state.coverOnlyMode) "退出整首翻唱" else "整首翻唱", Icons.Rounded.Mic) { runAction(onToggleCoverOnly) }
+                            MenuChoice(if (isRadio) "退出连续广播" else "连续广播", Icons.Rounded.Radio) { runAction(onToggleRadioMode) }
+                            val timer = state.sleepTimerRemainingSec?.let { " · " + formatDuration(it.toLong() * 1000L) }.orEmpty()
+                            MenuChoice("睡眠定时" + timer, Icons.Rounded.Timer) { runAction(onOpenSleepTimer) }
+                            HorizontalDivider()
+                            MenuChoice("播放设置", Icons.Rounded.Tune, submenu = true) { menu = PlayerMenu.PLAYBACK }
+                            if (current != null) MenuChoice("歌曲选项", Icons.Rounded.MusicNote, submenu = true) { menu = PlayerMenu.SONG }
+                            if (!state.preferences.account.isLoggedIn) MenuChoice("登录", Icons.Rounded.PersonOutline) { runAction(onOpenLogin) }
+                        }
+                        PlayerMenu.PLAYBACK -> {
+                            MenuChoice("返回", Icons.Rounded.ExpandLess) { menu = PlayerMenu.MAIN }
+                            MenuChoice("音质 · " + state.preferences.audioQualityTier.shortBadge, Icons.Rounded.GraphicEq) { runAction(onOpenQualitySheet) }
+                            MenuChoice("音效 · " + state.preferences.audioEffectPreset.shortBadge, Icons.Rounded.Tune) { runAction(onOpenAudioEffect) }
+                            MenuChoice("播放顺序 · " + playback.repeatMode.label, Icons.Rounded.Repeat) { runAction(onCycleRepeatMode) }
+                            MenuChoice("完整音乐与音源", Icons.Rounded.LibraryMusic) { runAction(onOpenFullListenHub) }
+                        }
+                        PlayerMenu.SONG -> {
+                            MenuChoice("返回", Icons.Rounded.ExpandLess) { menu = PlayerMenu.MAIN }
+                            if (current != null) {
+                                MenuChoice("加入歌单", Icons.Rounded.Add) { runAction { onOpenAddToPlaylist(current) } }
+                                if (!current.isLiveStream) MenuChoice("搜索歌词", Icons.Rounded.Lyrics) { runAction(onOpenLyricsSearch) }
+                                MenuChoice("不感兴趣", Icons.Rounded.HeartBroken) { runAction { onDislikeSong(current) } }
                             }
                         }
+                        null -> Unit
                     }
                 }
             }
         }
 
-        // 底部轻盈歌曲信息 + 操作图标行 + 极细流光进度条
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 歌名 + 极简无 VIP 徽章
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = song.displayTitle(simplifyChinese),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = FizzTextPrimary,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .basicMarquee()
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                when {
-                    song.isLiveStream -> MicroTag(
-                        text = "24h 连续全曲",
-                        tinted = accentColor
-                    )
-                    song.sourceType == SourceType.COVER_FULL -> MicroTag(
-                        text = "整首翻唱",
-                        tinted = Color(0xFF06D6A0)
-                    )
-                    song.isPreviewClip -> MicroTag(
-                        text = "30s 试听 · 换全曲",
-                        tinted = accentColor,
-                        onClick = onOpenFullListenHub
-                    )
-                    else -> MicroTag(
-                        text = "完整全曲",
-                        tinted = accentColor
-                    )
-                }
-                Spacer(modifier = Modifier.width(5.dp))
-                MicroTag(
-                    text = audioQualityTier.shortBadge,
-                    tinted = if (audioQualityTier == AudioQualityTier.MASTER_SPATIAL) Color(0xFFFF6B9D) else accentColor,
-                    onClick = onOpenQualitySheet
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                val soundLabel = if (!song.isLiveStream && playbackVibePreset != PlaybackVibePreset.ORIGINAL) {
-                    "${audioEffectPreset.shortBadge}·${playbackVibePreset.shortBadge}"
-                } else {
-                    audioEffectPreset.shortBadge
-                }
-                val soundActive = audioEffectPreset != AudioEffectPreset.PURE ||
-                    (!song.isLiveStream && playbackVibePreset != PlaybackVibePreset.ORIGINAL)
-                MicroTag(
-                    text = soundLabel,
-                    tinted = if (soundActive) accentColor else null,
-                    onClick = onOpenAudioEffect
-                )
-            }
-
-            Spacer(modifier = Modifier.height(5.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val subtitleText = if (song.isLiveStream && !liveNowPlayingTitle.isNullOrBlank()) {
-                    "正在播出：${ChineseTextNormalizer.normalizeIfEnabled(liveNowPlayingTitle, simplifyChinese)}"
-                } else {
-                    song.displayArtist(simplifyChinese)
-                }
-                Text(
-                    text = subtitleText,
-                    color = FizzTextSecondary,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (!song.isLiveStream) {
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "${formatDuration(displayPositionMs)} / ${if (durationMs > 0L) formatDuration(safeDuration) else "--:--"}",
-                        color = FizzTextMuted,
-                        fontSize = 12.sp
-                    )
+        if (queue.isEmpty()) {
+            EmptyPlayer(state.isLoadingPop, accentColor, onRefreshBatch, onGoToLibrary)
+        } else {
+            val pager = rememberPagerState(initialPage = playback.currentIndex.coerceIn(0, queue.lastIndex)) { queue.size }
+            val latestSelection by rememberUpdatedState(onSelectTrackAt)
+            val latestIndex by rememberUpdatedState(playback.currentIndex)
+            LaunchedEffect(playback.currentIndex, playback.queueVersion, queue.size) {
+                if (playback.currentIndex in queue.indices && pager.currentPage != playback.currentIndex) {
+                    pager.scrollToPage(playback.currentIndex)
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 极简透明操作行（参考图二，保留实用操作、去除评论和金币噪音）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = if (isFavorite) "取消喜欢" else "喜欢",
-                        tint = if (isFavorite) FizzLikePink else FizzTextPrimary.copy(alpha = 0.9f),
-                        modifier = Modifier
-                            .size(27.dp)
-                            .clickable(onClick = onToggleFavorite)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.HeartBroken,
-                        contentDescription = "不感兴趣，减少推荐",
-                        tint = FizzTextPrimary.copy(alpha = 0.78f),
-                        modifier = Modifier
-                            .size(25.dp)
-                            .clickable(onClick = onDislikeSong)
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        contentDescription = "加入歌单",
-                        tint = FizzTextPrimary.copy(alpha = 0.88f),
-                        modifier = Modifier
-                            .size(27.dp)
-                            .clickable(onClick = onOpenAddToPlaylist)
-                    )
-                    val repeatIcon = when (repeatMode) {
-                        PlaybackRepeatMode.SEQUENTIAL -> Icons.Rounded.Repeat
-                        PlaybackRepeatMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
-                        PlaybackRepeatMode.SHUFFLE -> Icons.Rounded.Shuffle
-                    }
-                    Icon(
-                        imageVector = repeatIcon,
-                        contentDescription = repeatMode.label,
-                        tint = if (repeatMode == PlaybackRepeatMode.SEQUENTIAL) {
-                            FizzTextPrimary.copy(alpha = 0.82f)
-                        } else {
-                            accentColor
+            LaunchedEffect(pager, playback.queueVersion) {
+                observePagerSelections(snapshotFlow { pager.settledPage }, { latestIndex }) {
+                    if (it in queue.indices) latestSelection(it)
+                }
+            }
+            VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+                val song = queue[page]
+                val active = page == playback.currentIndex
+                val showLyrics = lyricsVisible && active && !song.isLiveStream
+                val duration = if (active && playback.durationMs > 0L) playback.durationMs else song.durationMs
+                key(song.id) {
+                    PlayerLayout(
+                        artwork = { stage ->
+                            if (showLyrics) {
+                                Box(stage) {
+                                    LyricsView(
+                                        lyrics = state.currentLyrics, lyricsSourceLabel = state.currentLyricsSource,
+                                        isLoadingLyrics = state.isLoadingLyrics, positionMs = playback.positionMs,
+                                        lyricOffsetMs = state.currentLyricOffsetMs, simplifyChinese = state.preferences.autoSimplifyChinese,
+                                        accentColor = accentColor, onSeekTo = onSeekTo, onAdjustLyricOffset = onAdjustLyricOffset,
+                                        onToggleSimplifyChinese = onToggleSimplifyChinese, onOpenLyricsSearch = onOpenLyricsSearch,
+                                        onExitLyrics = { lyricsVisible = false }
+                                    )
+                                    IconButton(
+                                        onClick = { lyricsVisible = false },
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        Icon(Icons.Rounded.Close, "返回封面", tint = FizzTextSecondary)
+                                    }
+                                }
+                            } else {
+                                AlbumSleeve(song, accentColor, stage,
+                                    onLyrics = { if (!song.isLiveStream) lyricsVisible = true },
+                                    onLike = { onDoubleTapLike(song.id) })
+                            }
                         },
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clickable(onClick = onCycleRepeatMode)
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "下一首",
-                        tint = FizzTextPrimary.copy(alpha = 0.88f),
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clickable(onClick = onNext)
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                        contentDescription = "播放队列",
-                        tint = FizzTextPrimary.copy(alpha = 0.88f),
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clickable(onClick = onOpenQueue)
+                        details = {
+                            TrackDetails(
+                                song = song, state = state, active = active, accentColor = accentColor,
+                                onQuality = onOpenQualitySheet, onFullSong = onOpenFullListenHub
+                            )
+                            Timeline(song.isLiveStream, if (active) playback.positionMs else 0L,
+                                duration, active && playback.isBuffering, accentColor) { position ->
+                                if (active) onSeekTo(position)
+                            }
+                            Transport(
+                                playing = active && playback.isPlaying,
+                                buffering = active && playback.isBuffering,
+                                favorite = song.id in state.favoriteIds, accentColor = accentColor,
+                                onFavorite = { onToggleFavorite(song.id) }, onPrevious = onPrevious,
+                                onToggle = onTogglePlayPause, onNext = onNext, onQueue = onOpenQueue
+                            )
+                        }
                     )
                 }
             }
@@ -792,75 +234,200 @@ private fun DiscoverSongPage(
     }
 }
 
+private enum class PlayerMenu { MAIN, PLAYBACK, SONG }
+
 @Composable
-private fun MicroTag(text: String, tinted: Color?, onClick: (() -> Unit)? = null) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(tinted?.copy(alpha = 0.18f) ?: Color.White.copy(alpha = 0.14f))
-            .let { base -> if (onClick != null) base.clickable(onClick = onClick) else base }
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = text,
-            color = tinted ?: FizzTextPrimary.copy(alpha = 0.82f),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+private fun MenuChoice(label: String, icon: ImageVector, enabled: Boolean = true, submenu: Boolean = false, action: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, fontSize = 14.sp) }, leadingIcon = { Icon(icon, null, Modifier.size(19.dp)) },
+        trailingIcon = if (submenu) ({ Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp)) }) else null,
+        enabled = enabled, onClick = action
+    )
+}
+
+@Composable
+private fun PlayerLayout(artwork: @Composable (Modifier) -> Unit, details: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val sideBySide = maxWidth >= 550.dp && maxWidth > maxHeight * 1.2f
+        val side = if (maxWidth < 360.dp) 16.dp else 24.dp
+        val short = maxHeight < 405.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        if (sideBySide) {
+            Row(Modifier.widthIn(max = 960.dp).fillMaxSize().padding(horizontal = side, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                artwork(Modifier.weight(1f).fillMaxHeight())
+                Spacer(Modifier.width(32.dp))
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { details() }
+            }
+        } else {
+            Column(
+                Modifier.widthIn(max = 540.dp).fillMaxSize()
+                    .padding(start = side, end = side, top = 8.dp, bottom = 10.dp)
+            ) {
+                artwork(Modifier.weight(if (short) .30f else 1f).fillMaxWidth())
+                Spacer(Modifier.height(if (short) 12.dp else 18.dp))
+                if (short) {
+                    // Keep the cover available to the vertical pager even when the controls need to scroll.
+                    Column(Modifier.weight(.70f).fillMaxWidth().verticalScroll(rememberScrollState())) { details() }
+                } else {
+                    details()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumSleeve(song: Song, accentColor: Color, modifier: Modifier, onLyrics: () -> Unit, onLike: () -> Unit) {
+    var heart by remember { mutableIntStateOf(0) }
+    LaunchedEffect(heart) {
+        if (heart > 0) {
+            delay(650)
+            heart = 0
+        }
+    }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val shape = RoundedCornerShape(10.dp)
+        Box(
+            Modifier.size(minOf(maxWidth, maxHeight)).clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .combinedClickable(onClickLabel = if (song.isLiveStream) null else "查看歌词",
+                    onClick = onLyrics, onDoubleClick = { heart++; onLike() }),
+            contentAlignment = Alignment.Center
+        ) {
+            PlayerCover(song.artworkUri, song.title + "的封面", Modifier.fillMaxSize())
+            if (!song.isLiveStream) {
+                Row(Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                    .clip(CircleShape).background(Color.Black.copy(alpha = .62f)).clickable(onClick = onLyrics)
+                    .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Lyrics, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("歌词", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                }
+            }
+            AnimatedVisibility(visible = heart > 0, enter = scaleIn() + fadeIn(), exit = fadeOut()) {
+                Icon(Icons.Rounded.Favorite, "已喜欢", Modifier.size(76.dp), tint = accentColor)
+            }
+        }
     }
 }
 
 @Composable
-private fun EmptyFeedPlaceholder(
-    isLoading: Boolean,
-    accentColor: Color,
-    onRefreshBatch: () -> Unit,
-    onGoToLibrary: () -> Unit
+private fun TrackDetails(song: Song, state: FizzFlowUiState, active: Boolean, accentColor: Color, onQuality: () -> Unit, onFullSong: () -> Unit) {
+    val simplify = state.preferences.autoSimplifyChinese
+    val sourceLabel = when {
+        song.isPreviewClip -> "试听片段"
+        song.isLiveStream -> "广播直播"
+        else -> song.sourceType.displayLabel
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(6.dp).background(accentColor, CircleShape))
+        Spacer(Modifier.width(7.dp))
+        Text(sourceLabel, color = FizzTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            modifier = if (song.isPreviewClip) Modifier.clickable(onClickLabel = "查看完整音源", onClick = onFullSong) else Modifier)
+        Spacer(Modifier.weight(1f))
+        Row(Modifier.clip(RoundedCornerShape(5.dp)).clickable(onClickLabel = "更改音质", onClick = onQuality)
+            .border(1.dp, FizzTextMuted.copy(alpha = .45f), RoundedCornerShape(5.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(state.preferences.audioQualityTier.shortBadge, color = FizzTextSecondary,
+                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, fontSize = 11.sp)
+            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = FizzTextMuted, modifier = Modifier.size(13.dp))
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(song.displayTitle(simplify), color = FizzTextPrimary, fontWeight = FontWeight.Bold, fontSize = 30.sp,
+        lineHeight = 35.sp, letterSpacing = (-.6).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val broadcast = if (active && song.isLiveStream) state.playback.liveNowPlayingTitle else null
+    val artist = if (broadcast.isNullOrBlank()) song.displayArtist(simplify)
+        else ChineseTextNormalizer.normalizeIfEnabled(broadcast, simplify)
+    if (artist.isNotBlank()) {
+        Spacer(Modifier.height(3.dp))
+        Text(artist, color = FizzTextSecondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun Timeline(live: Boolean, position: Long, duration: Long, buffering: Boolean, accentColor: Color, seekTo: (Long) -> Unit) {
+    var preview by remember { mutableStateOf<Float?>(null) }
+    val positionShown = preview?.let { (it * duration).toLong() } ?: position.coerceAtLeast(0)
+    val fraction = if (duration > 0) (positionShown.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val commit by rememberUpdatedState<(Float) -> Unit> { value -> seekTo((value.coerceIn(0f, 1f) * duration).toLong()) }
+    Spacer(Modifier.height(5.dp))
+    if (!live && duration > 0L) {
+        SlimMusicScrubber(fraction, accentColor, onPreviewChange = { preview = it }, onSeekCommit = { commit(it) },
+            modifier = Modifier.semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress { commit(it); true }
+            })
+    } else {
+        Box(Modifier.fillMaxWidth().height(22.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(2.dp).background(FizzTextMuted.copy(alpha = .4f), CircleShape))
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        val stamp = if (live) "LIVE" else formatDuration(positionShown)
+        Text(stamp, color = if (live) accentColor else FizzTextMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Text(when {
+            buffering -> "正在缓冲"
+            live -> "实时广播"
+            duration > 0L -> formatDuration(duration)
+            else -> "--:--"
+        }, color = FizzTextMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun Transport(
+    playing: Boolean, buffering: Boolean, favorite: Boolean, accentColor: Color,
+    onFavorite: () -> Unit, onPrevious: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit, onQueue: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = if (isLoading) "正在拉取最新抖音与华语热歌..." else "当前模式暂无歌曲",
-                style = MaterialTheme.typography.titleLarge,
-                color = FizzTextPrimary
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = if (isLoading) "国内直连热歌池加载中，请稍候" else "点击下方立即换一批流行热歌，或前往「曲库」直接搜歌。",
-                color = FizzTextMuted,
-                textAlign = TextAlign.Center,
-                fontSize = 14.sp
-            )
-            if (!isLoading) {
-                Spacer(modifier = Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = onRefreshBatch,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentColor,
-                            contentColor = Color(0xFF041014)
-                        ),
-                        shape = RoundedCornerShape(22.dp)
-                    ) {
-                        Text("换一批热歌", fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = onGoToLibrary,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0x28FFFFFF),
-                            contentColor = FizzTextPrimary
-                        ),
-                        shape = RoundedCornerShape(22.dp)
-                    ) {
-                        Text("去搜歌", fontWeight = FontWeight.SemiBold)
-                    }
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        PlayerIcon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            if (favorite) "取消喜欢" else "喜欢", onFavorite, tint = if (favorite) accentColor else FizzTextSecondary)
+        PlayerIcon(Icons.Rounded.SkipPrevious, "上一首", onPrevious, size = 36.dp)
+        val label = if (buffering) "正在缓冲，切换播放" else if (playing) "暂停" else "播放"
+        IconButton(onClick = onToggle, modifier = Modifier.size(64.dp).background(accentColor, CircleShape)) {
+            if (buffering) {
+                CircularProgressIndicator(Modifier.size(45.dp), color = Color(0xAA191713), strokeWidth = 2.dp)
+            }
+            Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, label,
+                Modifier.size(if (buffering) 27.dp else 35.dp), tint = Color(0xFF191713))
+        }
+        PlayerIcon(Icons.Rounded.SkipNext, "下一首", onNext, size = 36.dp)
+        PlayerIcon(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列", onQueue, tint = FizzTextSecondary)
+    }
+}
+
+@Composable
+private fun PlayerIcon(icon: ImageVector, label: String, action: () -> Unit, tint: Color = FizzTextPrimary,
+                       size: androidx.compose.ui.unit.Dp = 24.dp) {
+    IconButton(onClick = action, modifier = Modifier.size(48.dp)) {
+        Icon(icon, label, Modifier.size(size), tint = tint)
+    }
+}
+
+@Composable
+private fun EmptyPlayer(loading: Boolean, accentColor: Color, refresh: () -> Unit, openLibrary: () -> Unit) {
+    PlayerLayout(
+        artwork = { stage ->
+            BoxWithConstraints(stage, contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Image(painterResource(R.drawable.yanting_sleeve), null,
+                    Modifier.size(minOf(maxWidth, maxHeight)).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+            }
+        },
+        details = {
+            Text(if (loading) "正在载入曲目" else "播放队列为空", color = FizzTextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(if (loading) "也可以从曲库选择音乐。" else "选择一首音乐，或刷新推荐。", color = FizzTextSecondary, fontSize = 15.sp)
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(openLibrary, colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = Color(0xFF191713))) {
+                    Text("打开曲库")
                 }
+                if (!loading) TextButton(refresh) { Text("刷新推荐", color = accentColor) }
+                else CircularProgressIndicator(Modifier.size(20.dp), color = accentColor, strokeWidth = 2.dp)
             }
         }
-    }
+    )
 }

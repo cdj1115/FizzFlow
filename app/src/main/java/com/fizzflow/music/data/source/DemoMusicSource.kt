@@ -6,7 +6,7 @@ import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.SourceType
 
 /**
- * 开箱即用的 3 首内置轻氛围演示曲目，配高饱和流光封面与同步 LRC 歌词。
+ * 开箱即用的 3 首内置轻氛围演示曲目，配独立封面与同步 LRC 歌词。
  * 装机后即便手机暂未导入本地音频，也能立刻体验上下滑切歌、动态取色与滚动歌词。
  */
 class DemoMusicSource(private val context: Context) : MusicSource {
@@ -24,33 +24,33 @@ class DemoMusicSource(private val context: Context) : MusicSource {
             Song(
                 id = "demo_morning_commute",
                 title = "早高峰的微光",
-                artist = "云汐声场 · 极光 Lo-Fi",
+                artist = "沿听 · 极光 Lo-Fi",
                 album = "早安通勤集",
                 durationMs = 24_000L,
                 mediaUri = "android.resource://$pkg/${R.raw.demo_morning_commute}",
-                artworkUri = "android.resource://$pkg/${R.drawable.cover_morning_commute}",
+                artworkUri = "android.resource://$pkg/${R.drawable.yanting_sleeve}",
                 folderName = "内置演示",
                 formatBadge = "DEMO WAV",
                 sourceType = SourceType.DEMO,
                 dateAddedSec = 3L,
                 inlineLyrics = """
-                    [00:00.00]云汐音乐 · 早安通勤频道
+                    [00:00.00]沿听 · 早安通勤频道
                     [00:02.60]清晨的第一束光 落在耳机微亮边缘
                     [00:06.20]关掉人群的喧嚣 只留下清澈的鼓点
                     [00:10.00]上下轻滑换一首心情
                     [00:13.80]双击屏幕 把此刻偏爱收进口袋
-                    [00:17.50]零广告 无打扰 属于你的专属声场
+                    [00:17.50]站台的风 吹散昨晚未醒的梦
                     [00:21.20]戴好耳机 今天也要轻松出发
                 """.trimIndent()
             ),
             Song(
                 id = "demo_midnight_metro",
                 title = "穿城地铁 22:15",
-                artist = "云汐声场 · 暮夜 Synth",
+                artist = "沿听 · 暮夜 Synth",
                 album = "下班放空录",
                 durationMs = 24_000L,
                 mediaUri = "android.resource://$pkg/${R.raw.demo_midnight_metro}",
-                artworkUri = "android.resource://$pkg/${R.drawable.cover_midnight_metro}",
+                artworkUri = "android.resource://$pkg/${R.drawable.portrait_metro_dusk}",
                 folderName = "内置演示",
                 formatBadge = "DEMO WAV",
                 sourceType = SourceType.DEMO,
@@ -59,20 +59,20 @@ class DemoMusicSource(private val context: Context) : MusicSource {
                     [00:00.00]穿城地铁 22:15 · 暮夜霓虹流光
                     [00:02.80]车窗外流动的灯火 像融化在夜色里的星轨
                     [00:06.80]把白天的疲惫 交回给缓慢呼吸的合成器
-                    [00:10.80]没有会员弹窗 也没有突然灰掉的歌单
+                    [00:10.80]街灯一盏一盏 从琴键上经过
                     [00:14.80]哪怕驶入没有信号的地下隧道
-                    [00:18.50]本地与私人曲库 依然在你耳边流畅响起
+                    [00:18.50]车轮的低音 仍在耳边轻轻响起
                     [00:21.50]晚风正好 慢慢回家
                 """.trimIndent()
             ),
             Song(
                 id = "demo_rainy_vinyl",
                 title = "雨窗与黑胶",
-                artist = "云汐声场 · 暖金爵士",
+                artist = "沿听 · 暖金爵士",
                 album = "琥珀慢时光",
                 durationMs = 24_000L,
                 mediaUri = "android.resource://$pkg/${R.raw.demo_rainy_vinyl}",
-                artworkUri = "android.resource://$pkg/${R.drawable.cover_rainy_vinyl}",
+                artworkUri = "android.resource://$pkg/${R.drawable.portrait_warm_cafe}",
                 folderName = "内置演示",
                 formatBadge = "DEMO WAV",
                 sourceType = SourceType.DEMO,

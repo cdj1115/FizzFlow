@@ -45,13 +45,13 @@ enum class BackgroundStyle(
 ) {
     AURORA_DARK(
         id = "aurora_dark",
-        displayName = "深邃暗黑流光",
-        subtitle = "护眼深色基底 · 专辑封面动态微光"
+        displayName = "炭黑底色",
+        subtitle = "低亮度深色背景"
     ),
     SODA_MORANDI(
         id = "soda_morandi",
-        displayName = "汽水柔和莫兰迪",
-        subtitle = "低饱和温暖柔色 · 通透轻盈观感"
+        displayName = "封面柔色",
+        subtitle = "用柔和底色衬托封面"
     );
 
     companion object {

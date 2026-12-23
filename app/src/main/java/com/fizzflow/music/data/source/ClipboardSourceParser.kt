@@ -5,6 +5,7 @@ import android.net.Uri
 import com.fizzflow.music.model.CustomSourceConfig
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
 
 /**
  * 剪贴板 / 文本口令 / 本地文件智能音源识别结果。
@@ -12,7 +13,8 @@ import java.io.File
 sealed interface ImportedSourceResult {
     data class ReadyConfig(
         val config: CustomSourceConfig,
-        val summary: String
+        val summary: String,
+        val stagedFile: Boolean = false
     ) : ImportedSourceResult
 
     data class Invalid(val reason: String) : ImportedSourceResult
@@ -187,8 +189,13 @@ object ClipboardSourceParser {
         }
         return runCatching {
             internalStorageDir.mkdirs()
-            val target = File(internalStorageDir, "imported_custom_playlist.$ext")
-            target.writeText(rawContent, Charsets.UTF_8)
+            val target = File.createTempFile("imported_custom_playlist_", ".$ext", internalStorageDir)
+            try {
+                target.writeText(rawContent, Charsets.UTF_8)
+            } catch (e: Exception) {
+                target.delete()
+                throw e
+            }
             val fileUri = target.toURI().toString()
             ImportedSourceResult.ReadyConfig(
                 config = existingConfig.copy(
@@ -197,10 +204,23 @@ object ClipboardSourceParser {
                     playlistUrl = fileUri,
                     autoUpgradePreviewToFull = true
                 ),
-                summary = "已从文本直接导入本地歌单文件"
+                summary = "已从文本直接导入本地歌单文件",
+                stagedFile = true
             )
         }.getOrElse { err ->
             ImportedSourceResult.Invalid("保存导入歌单失败：${err.message}")
+        }
+    }
+
+    internal fun deleteOwnedPlaylist(url: String, internalStorageDir: File) {
+        if (!url.startsWith("file:")) return
+        runCatching {
+            val file = File(URI(url)).canonicalFile
+            if (file.parentFile == internalStorageDir.canonicalFile &&
+                file.name.matches(Regex("""imported_custom_playlist(?:_[A-Za-z0-9_-]+)?\.(?:json|m3u)"""))
+            ) {
+                file.delete()
+            }
         }
     }
 
