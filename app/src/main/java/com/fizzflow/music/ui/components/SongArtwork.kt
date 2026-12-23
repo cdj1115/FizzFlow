@@ -28,6 +28,7 @@ import coil.request.ImageRequest
 import com.fizzflow.music.R
 
 private val packagedCovers = setOf(
+    R.drawable.sleeve_midnight_metro, R.drawable.sleeve_rainy_vinyl,
     R.drawable.yanting_sleeve, R.drawable.portrait_metro_dusk, R.drawable.portrait_coastal_sunset,
     R.drawable.portrait_golden_rooftop, R.drawable.portrait_midnight_neon, R.drawable.portrait_warm_cafe,
     R.drawable.cover_radio_mandopop, R.drawable.cover_radio_cantopop,

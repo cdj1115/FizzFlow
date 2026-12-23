@@ -48,6 +48,7 @@ import com.fizzflow.music.ui.components.savePickedAvatarToInternal
 import com.fizzflow.music.util.ChineseTextNormalizer
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -77,7 +78,7 @@ data class FizzFlowUiState(
     val mandoPopSongs: List<Song> = emptyList(),
     val popSearchResults: List<Song> = emptyList(),
     val popCategories: List<PopCategoryTag> = emptyList(),
-    val selectedPopCategoryId: String = "douyin_hot",
+    val selectedPopCategoryId: String = "recommended",
     val isLoadingPop: Boolean = false,
     val customSourceSongCount: Int = 0,
     val radioStations: List<Song> = emptyList(),
@@ -128,6 +129,73 @@ data class FizzFlowUiState(
     }
 }
 
+internal enum class PopRequestKind { LAUNCH, PLAY_BATCH, BROWSE_BATCH, SEARCH }
+
+internal data class PopBrowseState(
+    val categoryId: String = "recommended",
+    val songs: List<Song> = emptyList(),
+    val loading: Boolean = true
+)
+
+/** Main-thread requests. Browsing may supersede the displayed result without canceling a requested playback change. */
+internal class PopRequests(private val scope: CoroutineScope, private val onError: (Exception) -> Unit) {
+    private val browse = MutableStateFlow(PopBrowseState())
+    val state: StateFlow<PopBrowseState> = browse
+    private var latestBrowse = 0L
+    private var latestShelf = 0L
+    private var latestPlayback = 0L
+    private var browsingJob: Job? = null
+    private var playbackJob: Job? = null
+
+    inner class Request internal constructor(private val id: Long, private val kind: PopRequestKind) {
+        val ownsBrowse get() = latestBrowse == id
+        val ownsShelf get() = kind != PopRequestKind.SEARCH && latestShelf == id
+        val ownsPlayback get() = (kind == PopRequestKind.LAUNCH || kind == PopRequestKind.PLAY_BATCH) && latestPlayback == id
+
+        fun publishResults(songs: List<Song>) {
+            if (ownsBrowse) browse.value = browse.value.copy(songs = songs)
+        }
+    }
+
+    fun load(kind: PopRequestKind, categoryId: String = "recommended", block: suspend Request.() -> Unit) {
+        // Startup can reach this point after a user request, so it always has the oldest ID.
+        val id = if (kind == PopRequestKind.LAUNCH) 0L else ++latestBrowse
+        if (kind != PopRequestKind.LAUNCH) {
+            if (kind != PopRequestKind.SEARCH) latestShelf = id
+            if (kind == PopRequestKind.PLAY_BATCH) {
+                latestPlayback = id
+                playbackJob?.cancel()
+            }
+            browsingJob?.cancel()
+        }
+        val request = Request(id, kind)
+        if (request.ownsBrowse) browse.value = PopBrowseState(categoryId)
+        val job = scope.launch {
+            try {
+                request.block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (request.ownsBrowse) {
+                    request.publishResults(emptyList())
+                    onError(e)
+                }
+            } finally {
+                if (request.ownsBrowse) browse.value = browse.value.copy(loading = false)
+            }
+        }
+        when (kind) {
+            PopRequestKind.BROWSE_BATCH, PopRequestKind.SEARCH -> browsingJob = job
+            PopRequestKind.PLAY_BATCH -> playbackJob = job
+            PopRequestKind.LAUNCH -> Unit
+        }
+    }
+
+    fun updateResults(transform: (List<Song>) -> List<Song>) {
+        browse.value = browse.value.copy(songs = transform(browse.value.songs))
+    }
+}
+
 class FizzFlowViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as FizzFlowApp
@@ -148,9 +216,9 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
 
     private val popSongsFlow = MutableStateFlow<List<Song>>(emptyList())
     private val mandoPopSongsFlow = MutableStateFlow<List<Song>>(emptyList())
-    private val popSearchResultsFlow = MutableStateFlow<List<Song>>(emptyList())
-    private val selectedPopCategoryIdFlow = MutableStateFlow("douyin_hot")
-    private val isLoadingPopFlow = MutableStateFlow(true)
+    private val popRequests = PopRequests(viewModelScope) { error ->
+        showStatus("在线曲库加载失败：${error.localizedMessage ?: "请检查网络"}")
+    }
     private val customPlaylistSongsFlow = MutableStateFlow<List<Song>>(emptyList())
 
     private val radioSearchResultsFlow = MutableStateFlow(curatedRadioStations)
@@ -244,11 +312,9 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private val popBundleFlow = combine(
         popSongsFlow,
         mandoPopSongsFlow,
-        popSearchResultsFlow,
-        selectedPopCategoryIdFlow,
-        isLoadingPopFlow
-    ) { pop, mando, searchRes, catId, loading ->
-        PopBundle(pop, mando, searchRes, catId, loading)
+        popRequests.state
+    ) { pop, mando, browse ->
+        PopBundle(pop, mando, browse.songs, browse.categoryId, browse.loading)
     }
 
     private val radioBundleFlow = combine(
@@ -283,7 +349,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TasteSnapshot())
 
     private val currentLibraryCatalog = combine(
-        popSongsFlow, popSearchResultsFlow, radioSearchResultsFlow,
+        popSongsFlow, popRequests.state.map { it.songs }.distinctUntilChanged(), radioSearchResultsFlow,
         playerController.state.map { it.queue }.distinctUntilChanged(), visibleSongsFlow
     ) { pop, search, radio, queue, visible ->
         buildMap {
@@ -647,9 +713,13 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
      * 一键「换一批」：并发拉取整首翻唱曲库 + 抖音/华语热歌榜，优先排布完整全曲与用户曲库；
      * 若开启「只听完整全曲」或「整首翻唱」模式则彻底隐藏 30 秒原唱试听片段。
      */
-    fun refreshPopularBatch(isInitialBoot: Boolean = false, avoidFirstId: String? = null) {
-        viewModelScope.launch {
-            isLoadingPopFlow.value = true
+    fun refreshPopularBatch(isInitialBoot: Boolean = false, avoidFirstId: String? = null, updatePlayback: Boolean = true) {
+        val kind = when {
+            isInitialBoot -> PopRequestKind.LAUNCH
+            updatePlayback -> PopRequestKind.PLAY_BATCH
+            else -> PopRequestKind.BROWSE_BATCH
+        }
+        popRequests.load(kind) {
             val prefs = prefsRepo.preferencesFlow.first()
             val taste = tasteSnapshotFlow.value
             val coverOnly = transientFlagsFlow.value.coverOnlyMode
@@ -662,9 +732,8 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 val preferred = if (prefs.smartTasteRecommend) taste.topFavoredArtists else emptyList()
                 musicRepo.fetchFreshPopularBatch(preferredArtists = preferred).getOrDefault(emptyList())
             }
-            isLoadingPopFlow.value = false
-
             val playbackPrefs = prefsRepo.preferencesFlow.first()
+            if (!ownsShelf && !ownsPlayback) return@load
             val userFullSongs = MusicRepository.filterPlayableSongs(
                 customPlaylistSongsFlow.value + webDavSongsFlow.value + subsonicSongsFlow.value + rawLocalSongsFlow.value,
                 playbackPrefs
@@ -693,8 +762,8 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                     avoidFirstId = avoidFirstId ?: playerController.state.value.currentSong?.id
                 )
                 if (combined.isEmpty()) {
-                    showStatus("当前候选歌曲均已被过滤，可关闭「只听完整全曲」或在黑名单中恢复")
-                    return@launch
+                    if (ownsBrowse) showStatus("当前候选歌曲均已被过滤，可关闭「只听完整全曲」或在黑名单中恢复")
+                    return@load
                 }
                 // 默认模式下把一首整首翻唱放到首位，开屏即听完整长歌不中断
                 val ordered = if (!coverOnly && coverFetched.isNotEmpty()) {
@@ -708,20 +777,23 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 } else combined
 
                 ordered.forEach { knownOnlineMap[it.id] = it }
-                popSongsFlow.value = ordered
-                mandoPopSongsFlow.value = ordered
-                popSearchResultsFlow.value = ordered
+                if (ownsShelf) {
+                    popSongsFlow.value = ordered
+                    mandoPopSongsFlow.value = ordered
+                }
+                publishResults(ordered)
 
-                if (isInitialBoot) {
-                    installLaunchFeed(ordered, playbackPrefs)
-                } else {
+                if (ownsPlayback && isInitialBoot) {
+                    installLaunchFeed(ordered, playbackPrefs) { ownsPlayback }
+                } else if (ownsPlayback) {
                     hasInitializedQueue = true
                     activeChannelFlow.value = FeedChannel.PopSongs
                     playerController.setQueue(ordered)
                 }
 
-                if (!isInitialBoot) {
+                if (!isInitialBoot && ownsBrowse) {
                     val hint = when {
+                        !updatePlayback -> "已刷新 ${ordered.size} 首推荐歌曲"
                         coverOnly ->
                             "已为你切换「整首翻唱」(${ordered.size} 首完整翻唱，告别 30 秒)"
                         prefs.onlyFullTracks ->
@@ -735,25 +807,28 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
             } else {
                 // 完全断网/飞行模式兜底
-                if (isInitialBoot || (!hasInitializedQueue && playerController.state.value.queue.isEmpty())) {
+                if (isInitialBoot || !updatePlayback || (!hasInitializedQueue && playerController.state.value.queue.isEmpty())) {
                     val localOrDemo = MusicRepository.filterPlayableSongs(
                         visibleSongsFlow.value.ifEmpty { offlineFallbackSongs }, playbackPrefs
                     )
                     if (localOrDemo.isNotEmpty()) {
-                        popSongsFlow.value = localOrDemo
-                        popSearchResultsFlow.value = localOrDemo
-                        installLaunchFeed(localOrDemo, playbackPrefs)
+                        if (ownsShelf) {
+                            popSongsFlow.value = localOrDemo
+                            mandoPopSongsFlow.value = localOrDemo
+                        }
+                        publishResults(localOrDemo)
+                        if (ownsPlayback) installLaunchFeed(localOrDemo, playbackPrefs) { ownsPlayback }
                     }
                 }
-                if (!isInitialBoot) {
+                if (!isInitialBoot && ownsBrowse) {
                     showStatus("网络异常，暂时无法拉取最新热歌榜")
                 }
             }
         }
     }
 
-    private suspend fun installLaunchFeed(songs: List<Song>, prefs: UserPreferences) {
-        if (!playerController.awaitConnection()) return
+    private suspend fun installLaunchFeed(songs: List<Song>, prefs: UserPreferences, stillRequested: () -> Boolean) {
+        if (!playerController.awaitConnection() || !stillRequested()) return
         val current = playerController.state.value
         if (restoredQueueVersion == current.queueVersion) {
             restoredQueueVersion = null
@@ -1013,24 +1088,15 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun searchOnlinePop(keyword: String = "", category: PopCategoryTag? = null) {
-        viewModelScope.launch {
-            val targetCatId = if (keyword.isNotBlank()) "search" else (category?.id ?: "douyin_hot")
-            selectedPopCategoryIdFlow.value = targetCatId
-            isLoadingPopFlow.value = true
-
+        val categoryId = if (keyword.isNotBlank()) "search" else category?.id ?: "recommended"
+        popRequests.load(PopRequestKind.SEARCH, categoryId) {
             val customCfg = prefsRepo.preferencesFlow.first().customSourceConfig
-            val result = musicRepo.searchOnlinePopSongs(keyword, category, customCfg)
-            isLoadingPopFlow.value = false
-
-            result.onSuccess { list ->
-                list.forEach { knownOnlineMap[it.id] = it }
-                popSearchResultsFlow.value = MusicRepository.filterPlayableSongs(list, prefsRepo.preferencesFlow.first())
-                if (popSearchResultsFlow.value.isEmpty()) {
-                    showStatus("未搜到相关流行单曲，试试其他歌名或歌手")
-                }
-            }.onFailure { err ->
-                showStatus("在线曲库拉取失败：${err.message ?: "请检查网络"}")
-            }
+            val songs = musicRepo.searchOnlinePopSongs(keyword, category, customCfg).getOrThrow()
+            val filtered = MusicRepository.filterPlayableSongs(songs, prefsRepo.preferencesFlow.first())
+            if (!ownsBrowse) return@load
+            filtered.forEach { knownOnlineMap[it.id] = it }
+            publishResults(filtered)
+            if (filtered.isEmpty()) showStatus("未搜到相关流行单曲，试试其他歌名或歌手")
         }
     }
 
@@ -1116,7 +1182,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         val prefs = prefsRepo.preferencesFlow.first()
         popSongsFlow.value = MusicRepository.filterPlayableSongs(popSongsFlow.value, prefs)
         mandoPopSongsFlow.value = MusicRepository.filterPlayableSongs(mandoPopSongsFlow.value, prefs)
-        popSearchResultsFlow.value = MusicRepository.filterPlayableSongs(popSearchResultsFlow.value, prefs)
+        popRequests.updateResults { MusicRepository.filterPlayableSongs(it, prefs) }
         if (!updateQueue) return
         val playback = playerController.state.value
         val allowed = MusicRepository.filterPlayableSongs(playback.queue, prefs)
@@ -1512,9 +1578,9 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         mandoPopSongsFlow.value = mandoPopSongsFlow.value.filterNot {
             it.id == song.id || ChineseTextNormalizer.canonicalSongKey(it.title, it.artist) == canonical
         }
-        popSearchResultsFlow.value = popSearchResultsFlow.value.filterNot {
+        popRequests.updateResults { songs -> songs.filterNot {
             it.id == song.id || ChineseTextNormalizer.canonicalSongKey(it.title, it.artist) == canonical
-        }
+        } }
 
         val queue = playerController.state.value.queue
         val idx = queue.indexOfFirst { it.id == song.id }

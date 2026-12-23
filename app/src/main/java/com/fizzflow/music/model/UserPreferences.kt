@@ -146,7 +146,7 @@ enum class AvatarPreset(val id: String, val label: String) {
     FIZZ_LOGO("fizz_logo", "沿听标志");
 
     companion object {
-        fun fromId(id: String?): AvatarPreset = entries.firstOrNull { it.id == id } ?: METRO_DUSK
+        fun fromId(id: String?): AvatarPreset = entries.firstOrNull { it.id == id } ?: FIZZ_LOGO
     }
 }
 
@@ -298,7 +298,7 @@ data class CustomSourceConfig(
 data class UserPreferences(
     val nickname: String = "",
     val customTagline: String = "无广告 · 只属于你的通勤声场",
-    val avatarPreset: AvatarPreset = AvatarPreset.METRO_DUSK,
+    val avatarPreset: AvatarPreset = AvatarPreset.FIZZ_LOGO,
     val customAvatarPath: String? = null,
     val themePreset: ThemePreset = ThemePreset.SUNSET,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.AURORA_DARK,

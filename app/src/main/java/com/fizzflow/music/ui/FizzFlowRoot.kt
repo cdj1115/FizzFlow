@@ -2,6 +2,7 @@ package com.fizzflow.music.ui
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,22 +35,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fizzflow.music.data.source.LocalMediaStoreSource
+import com.fizzflow.music.model.BackgroundStyle
 import com.fizzflow.music.model.FeedChannel
 import com.fizzflow.music.model.Playlist
 import com.fizzflow.music.model.Song
 import com.fizzflow.music.model.ThemePreset
 import com.fizzflow.music.ui.components.AddToPlaylistSheet
-import com.fizzflow.music.ui.components.AmbientFlowBackground
 import com.fizzflow.music.ui.components.AudioEffectSheet
 import com.fizzflow.music.ui.components.AudioQualitySheet
 import com.fizzflow.music.ui.components.AvatarPickerSheet
@@ -79,8 +86,14 @@ fun FizzFlowRoot(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = state.preferences
+    val tabState = rememberSaveableStateHolder()
+    var searchRequested by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    BackHandler(enabled = state.selectedTab != RootTab.DISCOVER && !keyboardOpen) {
+        viewModel.selectTab(RootTab.DISCOVER)
+    }
 
     val ambientPalette = rememberDynamicAmbientPalette(
         artworkUri = state.playback.currentSong?.artworkUri,
@@ -89,6 +102,12 @@ fun FizzFlowRoot(
     )
 
     val activeAccent = Color(prefs.themePreset.primaryArgb)
+    val base = Color(prefs.themePreset.backgroundArgb)
+    val pageBackground = when {
+        prefs.themePreset == ThemePreset.OLED_PURE -> Color.Black
+        prefs.backgroundStyle == BackgroundStyle.SODA_MORANDI -> lerp(base, ambientPalette.morandiTop, .40f)
+        else -> lerp(base, ambientPalette.primaryGlow, .075f)
+    }
 
     val safeDuration = state.playback.durationMs.coerceAtLeast(1L)
     val progressFraction = (state.playback.positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -160,7 +179,7 @@ fun FizzFlowRoot(
 
     FizzFlowTheme(
         preset = prefs.themePreset,
-        accentOverride = activeAccent
+        backgroundOverride = pageBackground
     ) {
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -200,120 +219,121 @@ fun FizzFlowRoot(
                 )
             }
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                AmbientFlowBackground(
-                    palette = ambientPalette,
-                    backgroundStyle = prefs.backgroundStyle,
-                    base = Color(prefs.themePreset.backgroundArgb),
-                    isPureOled = prefs.themePreset == ThemePreset.OLED_PURE
-                )
-
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+            Box(modifier = Modifier.fillMaxSize().background(pageBackground)) {
+                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
                     Box(Modifier.weight(1f)) {
-                        when (state.selectedTab) {
-                            RootTab.DISCOVER -> DiscoverFeedScreen(
-                                state = state,
-                                accentColor = activeAccent,
-                                onOpenModeDrawer = openModeDrawer,
-                                onRefreshBatch = { viewModel.refreshPopularBatch(isInitialBoot = false) },
-                                onToggleCoverOnly = viewModel::toggleCoverOnlyMode,
-                                onToggleRadioMode = viewModel::toggleContinuousRadioMode,
-                                onOpenFullListenHub = { showFullListenHubSheet = true },
-                                onSelectTrackAt = { viewModel.selectTrackAt(it, autoPlay = true) },
-                                onPrevious = viewModel::previousTrack,
-                                onTogglePlayPause = viewModel::togglePlayPause,
-                                onNext = viewModel::nextTrack,
-                                onSeekTo = viewModel::seekTo,
-                                onCycleRepeatMode = viewModel::cycleRepeatMode,
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onDoubleTapLike = viewModel::doubleTapLike,
-                                onDislikeSong = viewModel::dislikeSong,
-                                onToggleSimplifyChinese = viewModel::toggleSimplifyChinese,
-                                onAdjustLyricOffset = viewModel::adjustCurrentLyricOffset,
-                                onOpenQueue = { showQueueSheet = true },
-                                onOpenAddToPlaylist = { songToAddToPlaylist = it },
-                                onOpenSleepTimer = { showSleepTimerSheet = true },
-                                onOpenAudioEffect = { showAudioEffectSheet = true },
-                                onOpenQualitySheet = { showAudioQualitySheet = true },
-                                onOpenLyricsSearch = { showLyricsSearchSheet = true },
-                                onOpenLogin = { viewModel.openLoginSheet() },
-                                onGoToLibrary = { viewModel.selectTab(RootTab.LIBRARY) }
-                            )
-
-                            RootTab.LIBRARY -> LibraryScreen(
-                                state = state,
-                                accentColor = activeAccent,
-                                onRequestAudioPermission = requestAudioPermissions,
-                                onRefreshLibrary = {
-                                    if (state.hasAudioPermission) {
-                                        viewModel.refreshLibrary(silent = false)
-                                    } else {
-                                        requestAudioPermissions()
+                        tabState.SaveableStateProvider(state.selectedTab.name) {
+                            when (state.selectedTab) {
+                                RootTab.DISCOVER -> DiscoverFeedScreen(
+                                    state = state,
+                                    accentColor = activeAccent,
+                                    onOpenModeDrawer = openModeDrawer,
+                                    onRefreshBatch = { viewModel.refreshPopularBatch(isInitialBoot = false) },
+                                    onToggleCoverOnly = viewModel::toggleCoverOnlyMode,
+                                    onToggleRadioMode = viewModel::toggleContinuousRadioMode,
+                                    onOpenFullListenHub = { showFullListenHubSheet = true },
+                                    onSelectTrackAt = { viewModel.selectTrackAt(it, autoPlay = true) },
+                                    onPrevious = viewModel::previousTrack,
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onNext = viewModel::nextTrack,
+                                    onSeekTo = viewModel::seekTo,
+                                    onCycleRepeatMode = viewModel::cycleRepeatMode,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onDoubleTapLike = viewModel::doubleTapLike,
+                                    onDislikeSong = viewModel::dislikeSong,
+                                    onToggleSimplifyChinese = viewModel::toggleSimplifyChinese,
+                                    onAdjustLyricOffset = viewModel::adjustCurrentLyricOffset,
+                                    onOpenQueue = { showQueueSheet = true },
+                                    onOpenAddToPlaylist = { songToAddToPlaylist = it },
+                                    onOpenSleepTimer = { showSleepTimerSheet = true },
+                                    onOpenAudioEffect = { showAudioEffectSheet = true },
+                                    onOpenQualitySheet = { showAudioQualitySheet = true },
+                                    onOpenLyricsSearch = { showLyricsSearchSheet = true },
+                                    onOpenLogin = { viewModel.openLoginSheet() },
+                                    onGoToLibrary = { viewModel.selectTab(RootTab.LIBRARY) },
+                                    onSearchMusic = {
+                                        searchRequested = true
+                                        viewModel.selectTab(RootTab.LIBRARY)
                                     }
-                                },
-                                onSyncCloudSources = { viewModel.syncCloudSources(silent = false) },
-                                onOpenWebDavConfig = { showWebDavSheet = true },
-                                onOpenSubsonicConfig = { showSubsonicSheet = true },
-                                onOpenCustomSourceConfig = { showCustomSourceSheet = true },
-                                onRefreshPopBatch = { viewModel.refreshPopularBatch(isInitialBoot = false) },
-                                onSearchOnlinePop = { kw, cat -> viewModel.searchOnlinePop(kw, cat) },
-                                onOpenFolderFilter = { showFolderFilterSheet = true },
-                                onPlayFromList = { list, song, channel ->
-                                    viewModel.playSongFromList(list, song, channel)
-                                },
-                                onPlayLibraryCollection = viewModel::playAllLibraryTracks,
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onOpenAddToPlaylist = { songToAddToPlaylist = it },
-                                onOpenCreatePlaylist = {
-                                    pendingInitialSongForNewPlaylist = null
-                                    showCreatePlaylistDialog = true
-                                },
-                                onRenamePlaylist = { playlistToRename = it },
-                                onDeletePlaylist = viewModel::deletePlaylist,
-                                onRemoveFromPlaylist = viewModel::removeSongFromPlaylist
-                            )
+                                )
 
-                            RootTab.PROFILE -> ProfileScreen(
-                                state = state,
-                                accentColor = activeAccent,
-                                onOpenLogin = { viewModel.openLoginSheet() },
-                                onLogout = viewModel::logout,
-                                onOpenAvatarPicker = { showAvatarPickerSheet = true },
-                                onOpenAudioEffect = { showAudioEffectSheet = true },
-                                onOpenQualitySheet = { showAudioQualitySheet = true },
-                                onUpdateProfile = viewModel::updateProfile,
-                                onSelectBackgroundStyle = viewModel::setBackgroundStyle,
-                                onSelectThemePreset = viewModel::setThemePreset,
-                                onToggleDynamicGlow = viewModel::setDynamicCoverGlow,
-                                onToggleSimplifyChinese = viewModel::setAutoSimplifyChinese,
-                                onToggleSmartTasteRecommend = viewModel::setSmartTasteRecommend,
-                                onToggleOnlyFullTracks = viewModel::setOnlyFullTracks,
-                                onToggleAutoPlayOnLaunch = viewModel::setAutoPlayOnLaunch,
-                                onToggleSmoothAudioFade = viewModel::setSmoothAudioFade,
-                                onToggleVolumeNormalization = viewModel::setVolumeNormalization,
-                                onToggleBluetoothLyrics = viewModel::setBluetoothLyricsEnabled,
-                                onClearAudioCache = viewModel::clearAudioCache,
-                                onOpenDislikedSongs = { showDislikedSongsSheet = true },
-                                onOpenFullListenHub = { showFullListenHubSheet = true },
-                                onToggleAutoResume = viewModel::setAutoResume,
-                                onToggleShowDemoTracks = viewModel::setShowDemoTracks,
-                                onSelectMinDuration = viewModel::setMinDurationSec,
-                                onOpenSleepTimer = { showSleepTimerSheet = true },
-                                onRefreshLibrary = {
-                                    if (state.hasAudioPermission) {
-                                        viewModel.refreshLibrary(silent = false)
-                                    } else {
-                                        requestAudioPermissions()
-                                    }
-                                },
-                                onOpenFolderFilter = { showFolderFilterSheet = true },
-                                onOpenCustomSourceConfig = { showCustomSourceSheet = true },
-                                onOpenWebDavConfig = { showWebDavSheet = true },
-                                onOpenSubsonicConfig = { showSubsonicSheet = true }
-                            )
+                                RootTab.LIBRARY -> LibraryScreen(
+                                    state = state,
+                                    accentColor = activeAccent,
+                                    onRequestAudioPermission = requestAudioPermissions,
+                                    onRefreshLibrary = {
+                                        if (state.hasAudioPermission) {
+                                            viewModel.refreshLibrary(silent = false)
+                                        } else {
+                                            requestAudioPermissions()
+                                        }
+                                    },
+                                    onSyncCloudSources = { viewModel.syncCloudSources(silent = false) },
+                                    onOpenWebDavConfig = { showWebDavSheet = true },
+                                    onOpenSubsonicConfig = { showSubsonicSheet = true },
+                                    onOpenCustomSourceConfig = { showCustomSourceSheet = true },
+                                    onRefreshPopBatch = { viewModel.refreshPopularBatch(updatePlayback = false) },
+                                    onSearchOnlinePop = { kw, cat -> viewModel.searchOnlinePop(kw, cat) },
+                                    onOpenFolderFilter = { showFolderFilterSheet = true },
+                                    onPlayFromList = { list, song, channel ->
+                                        viewModel.playSongFromList(list, song, channel)
+                                    },
+                                    onPlayLibraryCollection = viewModel::playAllLibraryTracks,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onOpenAddToPlaylist = { songToAddToPlaylist = it },
+                                    onOpenCreatePlaylist = {
+                                        pendingInitialSongForNewPlaylist = null
+                                        showCreatePlaylistDialog = true
+                                    },
+                                    onRenamePlaylist = { playlistToRename = it },
+                                    onDeletePlaylist = viewModel::deletePlaylist,
+                                    onRemoveFromPlaylist = viewModel::removeSongFromPlaylist,
+                                    searchRequested = searchRequested,
+                                    onSearchRequestHandled = { searchRequested = false }
+                                )
+
+                                RootTab.PROFILE -> ProfileScreen(
+                                    state = state,
+                                    accentColor = activeAccent,
+                                    onOpenLogin = { viewModel.openLoginSheet() },
+                                    onLogout = viewModel::logout,
+                                    onOpenAvatarPicker = { showAvatarPickerSheet = true },
+                                    onOpenAudioEffect = { showAudioEffectSheet = true },
+                                    onOpenQualitySheet = { showAudioQualitySheet = true },
+                                    onUpdateProfile = viewModel::updateProfile,
+                                    onSelectBackgroundStyle = viewModel::setBackgroundStyle,
+                                    onSelectThemePreset = viewModel::setThemePreset,
+                                    onToggleDynamicGlow = viewModel::setDynamicCoverGlow,
+                                    onToggleSimplifyChinese = viewModel::setAutoSimplifyChinese,
+                                    onToggleSmartTasteRecommend = viewModel::setSmartTasteRecommend,
+                                    onToggleOnlyFullTracks = viewModel::setOnlyFullTracks,
+                                    onToggleAutoPlayOnLaunch = viewModel::setAutoPlayOnLaunch,
+                                    onToggleSmoothAudioFade = viewModel::setSmoothAudioFade,
+                                    onToggleVolumeNormalization = viewModel::setVolumeNormalization,
+                                    onToggleBluetoothLyrics = viewModel::setBluetoothLyricsEnabled,
+                                    onClearAudioCache = viewModel::clearAudioCache,
+                                    onOpenDislikedSongs = { showDislikedSongsSheet = true },
+                                    onOpenFullListenHub = { showFullListenHubSheet = true },
+                                    onToggleAutoResume = viewModel::setAutoResume,
+                                    onToggleShowDemoTracks = viewModel::setShowDemoTracks,
+                                    onSelectMinDuration = viewModel::setMinDurationSec,
+                                    onOpenSleepTimer = { showSleepTimerSheet = true },
+                                    onRefreshLibrary = {
+                                        if (state.hasAudioPermission) {
+                                            viewModel.refreshLibrary(silent = false)
+                                        } else {
+                                            requestAudioPermissions()
+                                        }
+                                    },
+                                    onOpenFolderFilter = { showFolderFilterSheet = true },
+                                    onOpenCustomSourceConfig = { showCustomSourceSheet = true },
+                                    onOpenWebDavConfig = { showWebDavSheet = true },
+                                    onOpenSubsonicConfig = { showSubsonicSheet = true }
+                                )
+                            }
                         }
                     }
-                    YantingDock(
+                    if (!keyboardOpen) YantingDock(
                         selectedTab = state.selectedTab,
                         song = state.playback.currentSong,
                         simplifyChinese = prefs.autoSimplifyChinese,

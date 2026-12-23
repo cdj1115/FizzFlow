@@ -20,19 +20,18 @@ val FizzLikePink = Color(0xFFFF8352)
 @Composable
 fun FizzFlowTheme(
     preset: ThemePreset,
-    accentOverride: Color? = null,
+    backgroundOverride: Color = Color(preset.backgroundArgb),
     content: @Composable () -> Unit
 ) {
-    val primaryColor = accentOverride ?: Color(preset.primaryArgb)
+    val primaryColor = Color(preset.primaryArgb)
     val secondaryColor = Color(preset.secondaryArgb)
-    val backgroundColor = Color(preset.backgroundArgb)
 
     val colorScheme = darkColorScheme(
         primary = primaryColor,
         onPrimary = Color(0xFF191612),
         secondary = secondaryColor,
         onSecondary = Color(0xFF191612),
-        background = backgroundColor,
+        background = backgroundOverride,
         onBackground = FizzTextPrimary,
         surface = Color(0xFF1D1D1A),
         onSurface = FizzTextPrimary,
