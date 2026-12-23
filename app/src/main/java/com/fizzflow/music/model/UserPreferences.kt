@@ -10,6 +10,14 @@ enum class ThemePreset(
     val secondaryArgb: Long,
     val backgroundArgb: Long
 ) {
+    YUNXI_TIDE(
+        id = "yunxi_tide",
+        displayName = "云汐幻彩",
+        subtitle = "珊瑚暮紫 × 潮汐流光 · 招牌主题",
+        primaryArgb = 0xFFFF6B9D,
+        secondaryArgb = 0xFF06D6A0,
+        backgroundArgb = 0xFF070B16
+    ),
     SODA_AURORA(
         id = "soda_aurora",
         displayName = "汽水极光青",
@@ -44,7 +52,7 @@ enum class ThemePreset(
     );
 
     companion object {
-        fun fromId(id: String?): ThemePreset = entries.firstOrNull { it.id == id } ?: SODA_AURORA
+        fun fromId(id: String?): ThemePreset = entries.firstOrNull { it.id == id } ?: YUNXI_TIDE
     }
 }
 
@@ -65,12 +73,63 @@ enum class PlaybackRepeatMode(val id: String, val label: String) {
 }
 
 enum class LoginProvider(val id: String, val label: String, val brandColorArgb: Long) {
+    GITHUB("github", "GitHub", 0xFF8B5CF6),
+    JWT_ACCOUNT("jwt_account", "云汐账号", 0xFF06D6A0),
     WECHAT("wechat", "微信", 0xFF07C160),
     QQ("qq", "QQ", 0xFF12B7F5),
     PHONE("phone", "手机号", 0xFF00F5B8);
 
     companion object {
         fun fromId(id: String?): LoginProvider? = entries.firstOrNull { it.id == id }
+    }
+}
+
+/**
+ * 四档真实听感音质（联动：音源码率优选 + ExoPlayer maxAudioBitrate + 原生 DSP 声场引擎）。
+ */
+enum class AudioQualityTier(
+    val id: String,
+    val displayName: String,
+    val shortBadge: String,
+    val subtitle: String,
+    val maxBitrateBps: Int,
+    val requiresLogin: Boolean = false
+) {
+    DATA_SAVER(
+        id = "data_saver",
+        displayName = "省流标准",
+        shortBadge = "64K",
+        subtitle = "通勤弱网秒开，节省流量并柔化高频毛刺",
+        maxBitrateBps = 64_000,
+        requiresLogin = false
+    ),
+    STANDARD(
+        id = "standard",
+        displayName = "均衡流畅",
+        shortBadge = "128K",
+        subtitle = "还原自然平衡听感，日常耳机与外放皆宜",
+        maxBitrateBps = 128_000,
+        requiresLogin = false
+    ),
+    HIGH_HQ(
+        id = "high_hq",
+        displayName = "HQ 臻品",
+        shortBadge = "320K",
+        subtitle = "优先直连高码率源，轻度开启声场与空气感",
+        maxBitrateBps = 320_000,
+        requiresLogin = false
+    ),
+    MASTER_SPATIAL(
+        id = "master_spatial",
+        displayName = "母带全景",
+        shortBadge = "母带",
+        subtitle = "直连最高码率 + 环绕声场 Virtualizer（登录免费解锁）",
+        maxBitrateBps = Int.MAX_VALUE,
+        requiresLogin = true
+    );
+
+    companion object {
+        fun fromId(id: String?): AudioQualityTier = entries.firstOrNull { it.id == id } ?: HIGH_HQ
     }
 }
 
@@ -178,7 +237,9 @@ data class UserAccount(
     val provider: LoginProvider? = null,
     val accountName: String = "",
     val maskedIdentifier: String = "",
-    val loginTimestampMs: Long = 0L
+    val loginTimestampMs: Long = 0L,
+    val avatarUrl: String = "",
+    val authTokenSummary: String = ""
 ) {
     companion object {
         private val chinaMobileRegex = Regex("""^1[3-9]\d{9}$""")
@@ -238,10 +299,12 @@ data class UserPreferences(
     val customTagline: String = "无广告 · 只属于你的通勤声场",
     val avatarPreset: AvatarPreset = AvatarPreset.METRO_DUSK,
     val customAvatarPath: String? = null,
-    val themePreset: ThemePreset = ThemePreset.SODA_AURORA,
+    val themePreset: ThemePreset = ThemePreset.YUNXI_TIDE,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.AURORA_DARK,
     val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.PURE,
     val playbackVibePreset: PlaybackVibePreset = PlaybackVibePreset.ORIGINAL,
+    val audioQualityTier: AudioQualityTier = AudioQualityTier.HIGH_HQ,
+    val autoPlayOnLaunch: Boolean = true,
     val smoothAudioFade: Boolean = true,
     val volumeNormalization: Boolean = true,
     val bluetoothLyricsEnabled: Boolean = true,

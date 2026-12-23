@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fizzflow.music.model.AudioEffectPreset
+import com.fizzflow.music.model.AudioQualityTier
 import com.fizzflow.music.model.AvatarPreset
 import com.fizzflow.music.model.BackgroundStyle
 import com.fizzflow.music.model.CustomSourceConfig
@@ -40,6 +41,8 @@ class PreferencesRepository(private val context: Context) {
         val BACKGROUND_STYLE = stringPreferencesKey("background_style")
         val AUDIO_EFFECT = stringPreferencesKey("audio_effect")
         val PLAYBACK_VIBE = stringPreferencesKey("playback_vibe")
+        val AUDIO_QUALITY_TIER = stringPreferencesKey("audio_quality_tier")
+        val AUTO_PLAY_ON_LAUNCH = booleanPreferencesKey("auto_play_on_launch")
         val SMOOTH_AUDIO_FADE = booleanPreferencesKey("smooth_audio_fade")
         val VOLUME_NORMALIZATION = booleanPreferencesKey("volume_normalization")
         val BLUETOOTH_LYRICS = booleanPreferencesKey("bluetooth_lyrics")
@@ -62,6 +65,8 @@ class PreferencesRepository(private val context: Context) {
         val AUTH_NAME = stringPreferencesKey("auth_name")
         val AUTH_IDENTIFIER = stringPreferencesKey("auth_identifier")
         val AUTH_LOGIN_TIME = longPreferencesKey("auth_login_time")
+        val AUTH_AVATAR_URL = stringPreferencesKey("auth_avatar_url")
+        val AUTH_TOKEN_SUMMARY = stringPreferencesKey("auth_token_summary")
 
         val WEBDAV_ENABLED = booleanPreferencesKey("webdav_enabled")
         val WEBDAV_URL = stringPreferencesKey("webdav_url")
@@ -91,6 +96,8 @@ class PreferencesRepository(private val context: Context) {
             backgroundStyle = BackgroundStyle.fromId(prefs[Keys.BACKGROUND_STYLE]),
             audioEffectPreset = AudioEffectPreset.fromId(prefs[Keys.AUDIO_EFFECT]),
             playbackVibePreset = PlaybackVibePreset.fromId(prefs[Keys.PLAYBACK_VIBE]),
+            audioQualityTier = AudioQualityTier.fromId(prefs[Keys.AUDIO_QUALITY_TIER]),
+            autoPlayOnLaunch = prefs[Keys.AUTO_PLAY_ON_LAUNCH] ?: true,
             smoothAudioFade = prefs[Keys.SMOOTH_AUDIO_FADE] ?: true,
             volumeNormalization = prefs[Keys.VOLUME_NORMALIZATION] ?: true,
             bluetoothLyricsEnabled = prefs[Keys.BLUETOOTH_LYRICS] ?: true,
@@ -112,7 +119,9 @@ class PreferencesRepository(private val context: Context) {
                 provider = LoginProvider.fromId(prefs[Keys.AUTH_PROVIDER]),
                 accountName = prefs[Keys.AUTH_NAME] ?: "",
                 maskedIdentifier = prefs[Keys.AUTH_IDENTIFIER] ?: "",
-                loginTimestampMs = prefs[Keys.AUTH_LOGIN_TIME] ?: 0L
+                loginTimestampMs = prefs[Keys.AUTH_LOGIN_TIME] ?: 0L,
+                avatarUrl = prefs[Keys.AUTH_AVATAR_URL] ?: "",
+                authTokenSummary = prefs[Keys.AUTH_TOKEN_SUMMARY] ?: ""
             ),
             webDavConfig = WebDavConfig(
                 enabled = prefs[Keys.WEBDAV_ENABLED] ?: false,
@@ -148,6 +157,8 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.AUTH_NAME] = account.accountName.trim()
             prefs[Keys.AUTH_IDENTIFIER] = account.maskedIdentifier.trim()
             prefs[Keys.AUTH_LOGIN_TIME] = account.loginTimestampMs
+            prefs[Keys.AUTH_AVATAR_URL] = account.avatarUrl.trim()
+            prefs[Keys.AUTH_TOKEN_SUMMARY] = account.authTokenSummary.trim()
         }
     }
 
@@ -158,6 +169,8 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.AUTH_NAME] = ""
             prefs[Keys.AUTH_IDENTIFIER] = ""
             prefs[Keys.AUTH_LOGIN_TIME] = 0L
+            prefs[Keys.AUTH_AVATAR_URL] = ""
+            prefs[Keys.AUTH_TOKEN_SUMMARY] = ""
         }
     }
 
@@ -195,6 +208,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setPlaybackVibePreset(preset: PlaybackVibePreset) {
         context.userPrefsDataStore.edit { it[Keys.PLAYBACK_VIBE] = preset.id }
+    }
+
+    suspend fun setAudioQualityTier(tier: AudioQualityTier) {
+        context.userPrefsDataStore.edit { it[Keys.AUDIO_QUALITY_TIER] = tier.id }
+    }
+
+    suspend fun setAutoPlayOnLaunch(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.AUTO_PLAY_ON_LAUNCH] = enabled }
     }
 
     suspend fun setSmoothAudioFade(enabled: Boolean) {

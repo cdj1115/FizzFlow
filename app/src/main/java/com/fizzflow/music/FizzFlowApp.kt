@@ -1,10 +1,12 @@
 package com.fizzflow.music
 
 import android.app.Application
+import com.fizzflow.music.data.auth.RealAuthRepository
 import com.fizzflow.music.data.local.FizzFlowDatabase
 import com.fizzflow.music.data.local.PreferencesRepository
 import com.fizzflow.music.data.lyrics.LyricsRepository
 import com.fizzflow.music.data.source.AudiusPopMusicSource
+import com.fizzflow.music.data.source.CoverFullSongSource
 import com.fizzflow.music.data.source.CustomMusicSource
 import com.fizzflow.music.data.source.DemoMusicSource
 import com.fizzflow.music.data.source.ItunesHitPopSource
@@ -25,12 +27,16 @@ class FizzFlowApp : Application() {
     lateinit var lyricsRepository: LyricsRepository
         private set
 
+    lateinit var authRepository: RealAuthRepository
+        private set
+
     override fun onCreate() {
         super.onCreate()
         val database = FizzFlowDatabase.getInstance(this)
         preferencesRepository = PreferencesRepository(this)
         musicRepository = MusicRepository(
             hitPopSource = ItunesHitPopSource(this),
+            coverFullSongSource = CoverFullSongSource(this),
             customSource = CustomMusicSource(),
             fallbackOpenPopSource = AudiusPopMusicSource(this),
             localSource = LocalMediaStoreSource(this),
@@ -41,5 +47,6 @@ class FizzFlowApp : Application() {
             dao = database.fizzFlowDao()
         )
         lyricsRepository = LyricsRepository(database.fizzFlowDao())
+        authRepository = RealAuthRepository(database.fizzFlowDao())
     }
 }

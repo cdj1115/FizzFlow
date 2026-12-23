@@ -82,6 +82,7 @@ fun ProfileScreen(
     onLogout: () -> Unit,
     onOpenAvatarPicker: () -> Unit,
     onOpenAudioEffect: () -> Unit,
+    onOpenQualitySheet: () -> Unit,
     onUpdateProfile: (String, String) -> Unit,
     onSelectBackgroundStyle: (BackgroundStyle) -> Unit,
     onSelectThemePreset: (ThemePreset) -> Unit,
@@ -89,6 +90,7 @@ fun ProfileScreen(
     onToggleSimplifyChinese: (Boolean) -> Unit,
     onToggleSmartTasteRecommend: (Boolean) -> Unit,
     onToggleOnlyFullTracks: (Boolean) -> Unit,
+    onToggleAutoPlayOnLaunch: (Boolean) -> Unit,
     onToggleSmoothAudioFade: (Boolean) -> Unit,
     onToggleVolumeNormalization: (Boolean) -> Unit,
     onToggleBluetoothLyrics: (Boolean) -> Unit,
@@ -142,6 +144,7 @@ fun ProfileScreen(
                         UserAvatar(
                             avatarPreset = prefs.avatarPreset,
                             customAvatarPath = prefs.customAvatarPath,
+                            networkAvatarUrl = account.avatarUrl,
                             accentColor = accentColor,
                             size = 64.dp,
                             showEditBadge = true,
@@ -151,7 +154,7 @@ fun ProfileScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("未登录云汐账号", style = MaterialTheme.typography.titleLarge, color = FizzTextPrimary)
                             Spacer(modifier = Modifier.height(3.dp))
-                            Text("轻点头像可自定义相册照片 · 登录后解锁听歌", color = FizzTextSecondary, fontSize = 12.sp)
+                            Text("免费畅听已开启 · 登录后解锁母带全景音质与真实头像", color = FizzTextSecondary, fontSize = 12.sp)
                         }
                     }
 
@@ -170,7 +173,7 @@ fun ProfileScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(19.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("立即登录（微信 / QQ / 手机号）", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("登录（开源JWT / GitHub / QQ / 手机）", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                 } else {
                     val providerColor = account.provider?.let { Color(it.brandColorArgb) } ?: accentColor
@@ -181,6 +184,7 @@ fun ProfileScreen(
                         UserAvatar(
                             avatarPreset = prefs.avatarPreset,
                             customAvatarPath = prefs.customAvatarPath,
+                            networkAvatarUrl = account.avatarUrl,
                             accentColor = providerColor,
                             size = 66.dp,
                             showEditBadge = true,
@@ -218,6 +222,15 @@ fun ProfileScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(account.maskedIdentifier, color = FizzTextMuted, fontSize = 12.sp)
                                 }
+                            }
+                            if (account.authTokenSummary.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = account.authTokenSummary,
+                                    color = accentColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(prefs.customTagline, color = FizzTextSecondary, fontSize = 12.sp)
@@ -657,6 +670,37 @@ fun ProfileScreen(
         // 4. 通勤习惯与播放内核护航设置
         item {
             SectionCard(title = "播放内核、缓存与蓝牙护航", icon = Icons.Rounded.Timer, accentColor = accentColor) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenQualitySheet)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("音质与空间声场切换", color = FizzTextPrimary, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "${prefs.audioQualityTier.displayName} (${prefs.audioQualityTier.shortBadge}) · 联动码率与 Virtualizer",
+                            color = accentColor,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = FizzTextMuted)
+                }
+
+                HorizontalDivider(color = FizzGlassBorder, modifier = Modifier.padding(vertical = 6.dp))
+
+                SwitchRow(
+                    title = "打开 App 自动播放音乐",
+                    subtitle = "启动页结束即刻自动开播整首翻唱与热歌",
+                    checked = prefs.autoPlayOnLaunch,
+                    accentColor = accentColor,
+                    onCheckedChange = onToggleAutoPlayOnLaunch
+                )
+
+                HorizontalDivider(color = FizzGlassBorder, modifier = Modifier.padding(vertical = 6.dp))
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

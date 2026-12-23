@@ -94,6 +94,18 @@ data class LyricOffsetEntity(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
+/**
+ * 本地加密注册账号表（PBKDF2-HMAC-SHA256 加盐哈希 + 签发本地 3 段式 HMAC-SHA256 JWT）。
+ */
+@Entity(tableName = "registered_accounts")
+data class RegisteredAccountEntity(
+    @PrimaryKey val username: String,
+    val nickname: String,
+    val saltBase64: String,
+    val passwordHashBase64: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface FizzFlowDao {
 
@@ -168,4 +180,13 @@ interface FizzFlowDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLyricOffset(entity: LyricOffsetEntity)
+
+    @Query("SELECT * FROM registered_accounts WHERE username = :username LIMIT 1")
+    suspend fun getRegisteredAccount(username: String): RegisteredAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRegisteredAccount(entity: RegisteredAccountEntity)
+
+    @Query("SELECT COUNT(*) FROM registered_accounts")
+    suspend fun countRegisteredAccounts(): Int
 }

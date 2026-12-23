@@ -35,6 +35,7 @@ data class AmbientPalette(
             val secondary = Color(preset.secondaryArgb)
             val bg = Color(preset.backgroundArgb)
             val morandiBase = when (preset) {
+                ThemePreset.YUNXI_TIDE -> Color(0xFF4C435F)
                 ThemePreset.SODA_AURORA -> Color(0xFF3E565B)
                 ThemePreset.MIDNIGHT_VIOLET -> Color(0xFF564761)
                 ThemePreset.VINYL_AMBER -> Color(0xFF70584D)

@@ -1405,3 +1405,110 @@ fun FullListenUpgradeSheet(
         }
     }
 }
+
+/**
+ * 四档真实音质选择弹窗（联动音源码率路由 + ExoPlayer maxAudioBitrate + Virtualizer/EQ 声场）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioQualitySheet(
+    selectedTier: com.fizzflow.music.model.AudioQualityTier,
+    isLoggedIn: Boolean,
+    accentColor: Color,
+    onSelectTier: (com.fizzflow.music.model.AudioQualityTier) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0E141D),
+        contentColor = FizzTextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "音质与声场切换",
+                style = MaterialTheme.typography.titleLarge,
+                color = FizzTextPrimary
+            )
+            Text(
+                text = "切换即时生效：自动优选对应码率直链 + 硬件级 EQ / Virtualizer 声场调校",
+                color = FizzTextMuted,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            com.fizzflow.music.model.AudioQualityTier.entries.forEach { tier ->
+                val isSelected = tier == selectedTier
+                val locked = tier.requiresLogin && !isLoggedIn
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isSelected) accentColor.copy(alpha = 0.16f) else Color(0x14FFFFFF))
+                        .border(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) accentColor.copy(alpha = 0.72f) else FizzGlassBorder,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable {
+                            onSelectTier(tier)
+                            if (!locked) onDismiss()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = tier.displayName,
+                                color = if (isSelected) accentColor else FizzTextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = tier.shortBadge,
+                                color = if (isSelected) Color(0xFF041014) else accentColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSelected) accentColor else accentColor.copy(alpha = 0.18f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                            if (locked) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "登录解锁",
+                                    color = Color(0xFFFF6B9D),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = tier.subtitle,
+                            color = FizzTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "已选中",
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -73,13 +73,14 @@ fun avatarPresetDrawableRes(preset: AvatarPreset): Int = when (preset) {
 }
 
 /**
- * 真实圆形用户头像组件：优先加载用户从相册挑选的自定义照片，其次加载所选内置高清氛围头像。
+ * 真实圆形用户头像组件：优先级 本地相册自定义照片 > 联网真实头像（GitHub/QQ/DummyJSON）> 内置氛围头像。
  */
 @Composable
 fun UserAvatar(
     avatarPreset: AvatarPreset,
     customAvatarPath: String?,
     accentColor: Color,
+    networkAvatarUrl: String? = null,
     size: Dp = 64.dp,
     showEditBadge: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -87,7 +88,8 @@ fun UserAvatar(
 ) {
     val context = LocalContext.current
     val customFile = customAvatarPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-    val modelData: Any = customFile ?: avatarPresetDrawableRes(avatarPreset)
+    val validNetworkUrl = networkAvatarUrl?.trim()?.takeIf { it.startsWith("http") }
+    val modelData: Any = customFile ?: validNetworkUrl ?: avatarPresetDrawableRes(avatarPreset)
 
     Box(
         modifier = modifier

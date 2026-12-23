@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.map
  */
 class MusicRepository(
     private val hitPopSource: ItunesHitPopSource,
+    private val coverFullSongSource: CoverFullSongSource,
     private val customSource: CustomMusicSource,
     private val fallbackOpenPopSource: AudiusPopMusicSource,
     private val localSource: LocalMediaStoreSource,
@@ -74,6 +75,9 @@ class MusicRepository(
     suspend fun fetchFreshPopularBatch(preferredArtists: List<String> = emptyList()): Result<List<Song>> =
         hitPopSource.fetchFreshPopularBatch(preferredArtists)
 
+    suspend fun fetchFreshCoverBatch(perFeedLimit: Int = 10): Result<List<Song>> =
+        coverFullSongSource.fetchFreshCoverBatch(perFeedLimit)
+
     suspend fun fetchSceneSongs(scene: ListeningScene): Result<List<Song>> =
         hitPopSource.fetchByScene(scene)
 
@@ -83,15 +87,25 @@ class MusicRepository(
         customConfig: CustomSourceConfig
     ): Result<List<Song>> {
         val clean = keyword.trim()
+        if (category?.endpointPath == "cover:rss") {
+            return if (clean.isNotEmpty()) {
+                coverFullSongSource.searchCoverSongs(clean)
+            } else {
+                coverFullSongSource.fetchFreshCoverBatch(perFeedLimit = 12)
+            }
+        }
         if (clean.isNotEmpty()) {
-            // 若用户配置了自定义全曲搜索接口，优先合并自定义全曲结果 + 官方热歌库结果
+            // 若用户配置了自定义全曲搜索接口，优先合并自定义全曲结果 + 整首翻唱结果 + 官方热歌库结果
             val customHits = if (customConfig.hasSearchApi) {
                 customSource.searchCustomApi(customConfig, clean).getOrDefault(emptyList())
             } else {
                 emptyList()
             }
+            val coverHits = coverFullSongSource.searchCoverSongs(clean).getOrDefault(emptyList()).take(8)
             val officialHits = hitPopSource.searchSongs(clean).getOrDefault(emptyList())
-            val merged = (customHits + officialHits).distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}_${it.isPreviewClip}" }
+            val merged = (customHits + coverHits + officialHits).distinctBy {
+                "${it.title.lowercase()}_${it.artist.lowercase()}_${it.isPreviewClip}"
+            }
             return if (merged.isNotEmpty()) {
                 Result.success(merged)
             } else {

@@ -72,6 +72,7 @@ fun ListeningModeDrawerSheet(
     isLoggedIn: Boolean,
     avatarPreset: AvatarPreset,
     customAvatarPath: String?,
+    networkAvatarUrl: String? = null,
     palette: AmbientPalette,
     backgroundStyle: BackgroundStyle,
     accentColor: Color,
@@ -143,6 +144,7 @@ fun ListeningModeDrawerSheet(
                     UserAvatar(
                         avatarPreset = avatarPreset,
                         customAvatarPath = customAvatarPath,
+                        networkAvatarUrl = networkAvatarUrl,
                         accentColor = accentColor,
                         size = 40.dp,
                         onClick = onOpenAvatarOrProfile

@@ -76,6 +76,7 @@ class ItunesHitPopSource(private val context: Context) {
     )
 
     val categories: List<PopCategoryTag> = listOf(
+        PopCategoryTag("cover_full", "整首热门翻唱", "cover:rss"),
         PopCategoryTag("douyin_hot", "抖音热歌榜", "pool:douyin"),
         PopCategoryTag("top_charts", "华语实时热榜", "rss:tw_hk"),
         PopCategoryTag("mandopop", "华语顶流歌手", "pool:artists"),

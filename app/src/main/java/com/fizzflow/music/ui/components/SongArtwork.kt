@@ -158,6 +158,42 @@ fun CircularProgressVinylDisc(
             val trackStroke = 3.2.dp.toPx()
             val activeStroke = if (isScrubbing) 5.2.dp.toPx() else 3.8.dp.toPx()
 
+            // 0. 云汐「月相星轨」60 刻度精密表盘外环（随进度顺时针点亮）
+            val tickCount = 60
+            val tickInnerBase = radius + 4.dp.toPx()
+            val activeFrac = if (isLiveStream) 1f else progressFraction.coerceIn(0f, 1f)
+            for (i in 0 until tickCount) {
+                val frac = i.toFloat() / tickCount.toFloat()
+                val rad = Math.toRadians(-90.0 + frac * 360.0)
+                val isMajor = i % 5 == 0
+                val tickLen = if (isMajor) 4.8.dp.toPx() else 2.6.dp.toPx()
+                val lit = if (isLiveStream) {
+                    val degDiff = (((-90f + frac * 360f) - liveOrbitDeg) % 360f + 360f) % 360f
+                    degDiff < 128f
+                } else {
+                    frac <= activeFrac && activeFrac > 0.005f
+                }
+                val start = Offset(
+                    center.x + (tickInnerBase * cos(rad)).toFloat(),
+                    center.y + (tickInnerBase * sin(rad)).toFloat()
+                )
+                val end = Offset(
+                    center.x + ((tickInnerBase + tickLen) * cos(rad)).toFloat(),
+                    center.y + ((tickInnerBase + tickLen) * sin(rad)).toFloat()
+                )
+                drawLine(
+                    color = if (lit) {
+                        accentColor.copy(alpha = if (isMajor) 0.92f else 0.62f)
+                    } else {
+                        Color.White.copy(alpha = if (isMajor) 0.22f else 0.09f)
+                    },
+                    start = start,
+                    end = end,
+                    strokeWidth = if (isMajor) 1.5.dp.toPx() else 1.0.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
             // 1. 360° 完整底环轨道
             drawCircle(
                 color = Color.White.copy(alpha = 0.14f),

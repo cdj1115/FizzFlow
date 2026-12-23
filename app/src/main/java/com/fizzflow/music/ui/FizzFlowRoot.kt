@@ -42,6 +42,7 @@ import com.fizzflow.music.model.ThemePreset
 import com.fizzflow.music.ui.components.AddToPlaylistSheet
 import com.fizzflow.music.ui.components.AmbientFlowBackground
 import com.fizzflow.music.ui.components.AudioEffectSheet
+import com.fizzflow.music.ui.components.AudioQualitySheet
 import com.fizzflow.music.ui.components.AvatarPickerSheet
 import com.fizzflow.music.ui.components.CustomSourceConfigSheet
 import com.fizzflow.music.ui.components.DislikedSongsSheet
@@ -56,6 +57,7 @@ import com.fizzflow.music.ui.components.PlaylistNameDialog
 import com.fizzflow.music.ui.components.SleepTimerSheet
 import com.fizzflow.music.ui.components.SubsonicConfigSheet
 import com.fizzflow.music.ui.components.WebDavConfigSheet
+import com.fizzflow.music.ui.components.YunXiSplashScreen
 import com.fizzflow.music.ui.screens.DiscoverFeedScreen
 import com.fizzflow.music.ui.screens.LibraryScreen
 import com.fizzflow.music.ui.screens.ProfileScreen
@@ -101,6 +103,7 @@ fun FizzFlowRoot(
     var showCustomSourceSheet by remember { mutableStateOf(false) }
     var showAvatarPickerSheet by remember { mutableStateOf(false) }
     var showAudioEffectSheet by remember { mutableStateOf(false) }
+    var showAudioQualitySheet by remember { mutableStateOf(false) }
     var showLyricsSearchSheet by remember { mutableStateOf(false) }
     var showDislikedSongsSheet by remember { mutableStateOf(false) }
     var showFullListenHubSheet by remember { mutableStateOf(false) }
@@ -167,6 +170,7 @@ fun FizzFlowRoot(
                     isLoggedIn = prefs.account.isLoggedIn,
                     avatarPreset = prefs.avatarPreset,
                     customAvatarPath = prefs.customAvatarPath,
+                    networkAvatarUrl = prefs.account.avatarUrl,
                     palette = ambientPalette,
                     backgroundStyle = prefs.backgroundStyle,
                     accentColor = activeAccent,
@@ -207,6 +211,7 @@ fun FizzFlowRoot(
                         accentColor = activeAccent,
                         onOpenModeDrawer = openModeDrawer,
                         onRefreshBatch = { viewModel.refreshPopularBatch(isInitialBoot = false) },
+                        onToggleCoverOnly = viewModel::toggleCoverOnlyMode,
                         onToggleRadioMode = viewModel::toggleContinuousRadioMode,
                         onOpenFullListenHub = { showFullListenHubSheet = true },
                         onSelectTrackAt = { viewModel.selectTrackAt(it, autoPlay = true) },
@@ -222,6 +227,7 @@ fun FizzFlowRoot(
                         onOpenAddToPlaylist = { songToAddToPlaylist = it },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
                         onOpenAudioEffect = { showAudioEffectSheet = true },
+                        onOpenQualitySheet = { showAudioQualitySheet = true },
                         onOpenLyricsSearch = { showLyricsSearchSheet = true },
                         onOpenLogin = { viewModel.openLoginSheet() },
                         onGoToLibrary = { viewModel.selectTab(RootTab.LIBRARY) }
@@ -266,6 +272,7 @@ fun FizzFlowRoot(
                         onLogout = viewModel::logout,
                         onOpenAvatarPicker = { showAvatarPickerSheet = true },
                         onOpenAudioEffect = { showAudioEffectSheet = true },
+                        onOpenQualitySheet = { showAudioQualitySheet = true },
                         onUpdateProfile = viewModel::updateProfile,
                         onSelectBackgroundStyle = viewModel::setBackgroundStyle,
                         onSelectThemePreset = viewModel::setThemePreset,
@@ -273,6 +280,7 @@ fun FizzFlowRoot(
                         onToggleSimplifyChinese = viewModel::setAutoSimplifyChinese,
                         onToggleSmartTasteRecommend = viewModel::setSmartTasteRecommend,
                         onToggleOnlyFullTracks = viewModel::setOnlyFullTracks,
+                        onToggleAutoPlayOnLaunch = viewModel::setAutoPlayOnLaunch,
                         onToggleSmoothAudioFade = viewModel::setSmoothAudioFade,
                         onToggleVolumeNormalization = viewModel::setVolumeNormalization,
                         onToggleBluetoothLyrics = viewModel::setBluetoothLyricsEnabled,
@@ -344,10 +352,27 @@ fun FizzFlowRoot(
             LoginSheet(
                 reasonSubtitle = reason,
                 accentColor = activeAccent,
-                onLoginSuccess = { provider, name, identifier ->
+                isSubmitting = state.authBusy,
+                externalError = state.authError,
+                onClearError = viewModel::clearAuthError,
+                onJwtLogin = viewModel::loginWithJwtAccount,
+                onJwtRegister = viewModel::registerLocalJwtAccount,
+                onGitHubLogin = viewModel::loginWithGitHub,
+                onQqLogin = viewModel::loginWithQq,
+                onPhoneLoginSuccess = { provider, name, identifier ->
                     viewModel.completeLogin(provider, name, identifier)
                 },
                 onDismiss = viewModel::dismissLoginSheet
+            )
+        }
+
+        if (showAudioQualitySheet) {
+            AudioQualitySheet(
+                selectedTier = prefs.audioQualityTier,
+                isLoggedIn = prefs.account.isLoggedIn,
+                accentColor = activeAccent,
+                onSelectTier = viewModel::setAudioQualityTier,
+                onDismiss = { showAudioQualitySheet = false }
             )
         }
 
@@ -532,5 +557,12 @@ fun FizzFlowRoot(
                 onDismiss = { showDislikedSongsSheet = false }
             )
         }
+
+        // 「云汐音乐」潮汐星轨开屏启动页（覆盖在最顶层，后台同步连接播放器与预加载曲库）
+        YunXiSplashScreen(
+            visible = state.showSplash,
+            greetingText = prefs.buildGreeting(),
+            onFinish = viewModel::dismissSplash
+        )
     }
 }

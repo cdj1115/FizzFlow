@@ -77,11 +77,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fizzflow.music.model.AudioEffectPreset
+import com.fizzflow.music.model.AudioQualityTier
 import com.fizzflow.music.model.FeedChannel
 import com.fizzflow.music.model.LrcParser
 import com.fizzflow.music.model.PlaybackRepeatMode
 import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Song
+import com.fizzflow.music.model.SourceType
 import com.fizzflow.music.model.formatDuration
 import com.fizzflow.music.ui.FizzFlowUiState
 import com.fizzflow.music.ui.components.CircularProgressVinylDisc
@@ -109,6 +111,7 @@ fun DiscoverFeedScreen(
     accentColor: Color,
     onOpenModeDrawer: () -> Unit,
     onRefreshBatch: () -> Unit,
+    onToggleCoverOnly: () -> Unit,
     onToggleRadioMode: () -> Unit,
     onOpenFullListenHub: () -> Unit,
     onSelectTrackAt: (Int) -> Unit,
@@ -124,6 +127,7 @@ fun DiscoverFeedScreen(
     onOpenAddToPlaylist: (Song) -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenAudioEffect: () -> Unit,
+    onOpenQualitySheet: () -> Unit,
     onOpenLyricsSearch: () -> Unit,
     onOpenLogin: () -> Unit,
     onGoToLibrary: () -> Unit,
@@ -200,6 +204,7 @@ fun DiscoverFeedScreen(
                     isLoadingLyrics = isCurrentPage && state.isLoadingLyrics,
                     audioEffectPreset = state.preferences.audioEffectPreset,
                     playbackVibePreset = state.preferences.playbackVibePreset,
+                    audioQualityTier = state.preferences.audioQualityTier,
                     simplifyChinese = state.preferences.autoSimplifyChinese,
                     isFavorite = isFavorite,
                     showLyricsMode = showLyricsMode && !song.isLiveStream,
@@ -232,23 +237,30 @@ fun DiscoverFeedScreen(
                     onOpenQueue = onOpenQueue,
                     onOpenAddToPlaylist = { onOpenAddToPlaylist(song) },
                     onOpenAudioEffect = onOpenAudioEffect,
+                    onOpenQualitySheet = onOpenQualitySheet,
                     onOpenLyricsSearch = onOpenLyricsSearch,
                     onOpenLogin = onOpenLogin
                 )
             }
         }
 
-        // 顶部单行极简导航栏：左「≡ 听歌模式 + 跳动声波」，右「去登录(未登时) + 定时 + 搜索」
+        // 顶部单行极简导航栏：左「≡ 听歌模式 + 跳动声波」，右「整首翻唱 + 连续听 + 换一批 + 定时 + 搜索」
         DiscoverTopBar(
-            modeLabel = if (isRadioMode) "连续广播" else state.activeScene.label,
+            modeLabel = when {
+                isRadioMode -> "连续广播"
+                state.coverOnlyMode -> "整首翻唱"
+                else -> state.activeScene.label
+            },
             isPlaying = state.playback.isPlaying,
             isLoadingPop = state.isLoadingPop,
             isLoggedIn = isLoggedIn,
             isRadioMode = isRadioMode,
+            coverOnlyMode = state.coverOnlyMode,
             sleepTimerRemainingSec = state.sleepTimerRemainingSec,
             accentColor = accentColor,
             onOpenModeDrawer = onOpenModeDrawer,
             onRefreshBatch = onRefreshBatch,
+            onToggleCoverOnly = onToggleCoverOnly,
             onToggleRadioMode = onToggleRadioMode,
             onOpenSleepTimer = onOpenSleepTimer,
             onOpenLogin = onOpenLogin,
@@ -270,10 +282,12 @@ private fun DiscoverTopBar(
     isLoadingPop: Boolean,
     isLoggedIn: Boolean,
     isRadioMode: Boolean,
+    coverOnlyMode: Boolean,
     sleepTimerRemainingSec: Int?,
     accentColor: Color,
     onOpenModeDrawer: () -> Unit,
     onRefreshBatch: () -> Unit,
+    onToggleCoverOnly: () -> Unit,
     onToggleRadioMode: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenLogin: () -> Unit,
@@ -332,6 +346,30 @@ private fun DiscoverTopBar(
                     Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, tint = accentColor, modifier = Modifier.size(13.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("登录", color = accentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!isRadioMode) {
+                // 一键切换「整首翻唱」模式（全部 3–5 分钟非原唱完整翻唱）
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (coverOnlyMode) accentColor.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f))
+                        .border(
+                            width = 1.dp,
+                            color = if (coverOnlyMode) accentColor.copy(alpha = 0.72f) else Color.Transparent,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable(onClick = onToggleCoverOnly)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "整首翻唱",
+                        color = if (coverOnlyMode) accentColor else FizzTextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = if (coverOnlyMode) FontWeight.Bold else FontWeight.Medium
+                    )
                 }
             }
 
@@ -447,6 +485,7 @@ private fun DiscoverSongPage(
     isLoadingLyrics: Boolean,
     audioEffectPreset: AudioEffectPreset,
     playbackVibePreset: PlaybackVibePreset,
+    audioQualityTier: AudioQualityTier,
     simplifyChinese: Boolean,
     isFavorite: Boolean,
     showLyricsMode: Boolean,
@@ -466,6 +505,7 @@ private fun DiscoverSongPage(
     onOpenQueue: () -> Unit,
     onOpenAddToPlaylist: () -> Unit,
     onOpenAudioEffect: () -> Unit,
+    onOpenQualitySheet: () -> Unit,
     onOpenLyricsSearch: () -> Unit,
     onOpenLogin: () -> Unit
 ) {
@@ -577,22 +617,6 @@ private fun DiscoverSongPage(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                            } else if (!isLoggedIn) {
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(26.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(Color(0xD80A0F18))
-                                        .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
-                                        .clickable(onClick = onOpenLogin)
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = accentColor, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("登录后立即畅听", color = FizzTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
                             }
                         }
                     }
@@ -622,8 +646,12 @@ private fun DiscoverSongPage(
                         text = "24h 连续全曲",
                         tinted = accentColor
                     )
+                    song.sourceType == SourceType.COVER_FULL -> MicroTag(
+                        text = "整首翻唱",
+                        tinted = Color(0xFF06D6A0)
+                    )
                     song.isPreviewClip -> MicroTag(
-                        text = "30s 试听 · 点此听全曲",
+                        text = "30s 试听 · 换全曲",
                         tinted = accentColor,
                         onClick = onOpenFullListenHub
                     )
@@ -632,6 +660,12 @@ private fun DiscoverSongPage(
                         tinted = accentColor
                     )
                 }
+                Spacer(modifier = Modifier.width(5.dp))
+                MicroTag(
+                    text = audioQualityTier.shortBadge,
+                    tinted = if (audioQualityTier == AudioQualityTier.MASTER_SPATIAL) Color(0xFFFF6B9D) else accentColor,
+                    onClick = onOpenQualitySheet
+                )
                 Spacer(modifier = Modifier.width(5.dp))
                 val soundLabel = if (!song.isLiveStream && playbackVibePreset != PlaybackVibePreset.ORIGINAL) {
                     "${audioEffectPreset.shortBadge}·${playbackVibePreset.shortBadge}"

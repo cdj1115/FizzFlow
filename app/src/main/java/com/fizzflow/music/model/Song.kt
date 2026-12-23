@@ -7,6 +7,7 @@ import com.fizzflow.music.util.ChineseTextNormalizer
  */
 enum class SourceType(val displayLabel: String) {
     ONLINE_POP("热门流行"),
+    COVER_FULL("热门翻唱"),
     CUSTOM_SOURCE("自定义源"),
     LOCAL("本地"),
     WEBDAV("WebDAV"),

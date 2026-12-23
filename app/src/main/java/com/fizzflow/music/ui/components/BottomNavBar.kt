@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -55,39 +56,50 @@ fun FizzBottomBarContainer(
     modifier: Modifier = Modifier
 ) {
     val isDiscover = selectedTab == RootTab.DISCOVER
-    Column(
+    val capsuleShape = RoundedCornerShape(30.dp)
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                if (isDiscover) {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.34f),
-                            Color.Black.copy(alpha = 0.68f)
-                        )
-                    )
-                } else {
-                    // 在「曲库」与「我的」页面采用高遮蔽磨砂暗底，彻底避免底层歌曲卡片文字透出重叠
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xE00A0E16),
-                            Color(0xF7070A10),
-                            Color(0xFF05070B)
-                        )
-                    )
-                }
-            )
-            .let { base ->
-                if (!isDiscover) base.border(0.5.dp, Color.White.copy(alpha = 0.10f)) else base
-            }
             .navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp),
+                .height(60.dp)
+                .clip(capsuleShape)
+                .background(
+                    if (isDiscover) {
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xCC0C1120),
+                                Color(0xD8111626),
+                                Color(0xCC0C1120)
+                            )
+                        )
+                    } else {
+                        // 在「曲库」与「我的」页面采用高遮蔽磨砂暗底，避免底层文字透出重叠
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xF50B0F1A),
+                                Color(0xFA0E1320),
+                                Color(0xF50B0F1A)
+                            )
+                        )
+                    }
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFFF6B9D).copy(alpha = 0.36f),
+                            Color(0xFF8B5CF6).copy(alpha = 0.24f),
+                            Color(0xFF06D6A0).copy(alpha = 0.36f)
+                        )
+                    ),
+                    shape = capsuleShape
+                )
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -105,23 +117,30 @@ fun FizzBottomBarContainer(
                 modifier = Modifier.weight(1f)
             )
 
-            // 居中圆环播控按钮（自带实时进度弧环）
+            // 居中悬浮发光圆环播控按钮（自带实时进度弧环）
             Box(
                 modifier = Modifier.weight(1.1f),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = if (isPlaying) 0.26f else 0.14f),
+                                    Color(0xFF0D1322)
+                                )
+                            )
+                        )
                         .clickable(onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokePx = 2.2.dp.toPx()
+                        val strokePx = 2.4.dp.toPx()
                         drawArc(
-                            color = Color.White.copy(alpha = 0.30f),
+                            color = Color.White.copy(alpha = 0.28f),
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -141,7 +160,7 @@ fun FizzBottomBarContainer(
 
                     if (isBuffering) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                             strokeWidth = 2.2.dp,
                             color = FizzTextPrimary
                         )
@@ -150,7 +169,7 @@ fun FizzBottomBarContainer(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "暂停" else "播放",
                             tint = FizzTextPrimary,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }

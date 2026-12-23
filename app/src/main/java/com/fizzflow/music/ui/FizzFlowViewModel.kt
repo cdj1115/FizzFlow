@@ -17,6 +17,7 @@ import com.fizzflow.music.data.source.MusicRepository
 import com.fizzflow.music.data.source.PopCategoryTag
 import com.fizzflow.music.data.source.RadioGenreTag
 import com.fizzflow.music.model.AudioEffectPreset
+import com.fizzflow.music.model.AudioQualityTier
 import com.fizzflow.music.model.AvatarPreset
 import com.fizzflow.music.model.BackgroundStyle
 import com.fizzflow.music.model.CustomSourceConfig
@@ -105,7 +106,11 @@ data class FizzFlowUiState(
     val isScanning: Boolean = false,
     val sleepTimerRemainingSec: Int? = null,
     val statusMessage: String? = null,
-    val loginPromptReason: String? = null
+    val loginPromptReason: String? = null,
+    val showSplash: Boolean = true,
+    val coverOnlyMode: Boolean = false,
+    val authBusy: Boolean = false,
+    val authError: String? = null
 )
 
 class FizzFlowViewModel(application: Application) : AndroidViewModel(application) {
@@ -114,6 +119,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private val prefsRepo = app.preferencesRepository
     private val musicRepo = app.musicRepository
     private val lyricsRepo = app.lyricsRepository
+    private val authRepo = app.authRepository
 
     private val offlineFallbackSongs: List<Song> = musicRepo.loadOfflineFallbackSongs()
     private val curatedRadioStations: List<Song> = musicRepo.loadCuratedRadioStations()
@@ -151,6 +157,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private val lyricsSearchResultsFlow = MutableStateFlow<List<OnlineLyricCandidate>>(emptyList())
     private val isSearchingLyricsFlow = MutableStateFlow(false)
     private val cachedAudioSizeFlow = MutableStateFlow("0.0 MB")
+    private val transientFlagsFlow = MutableStateFlow(UiTransientFlags())
     private val hasPermissionFlow = MutableStateFlow(musicRepo.hasAudioPermission())
     private val isScanningFlow = MutableStateFlow(false)
     private val sleepTimerRemainingFlow = MutableStateFlow<Int?>(null)
@@ -288,9 +295,10 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         hasPermissionFlow,
         isScanningFlow,
         currentLyricOffsetMsFlow,
-        cachedAudioSizeFlow
-    ) { perm, scanning, lyricOffset, cacheLabel ->
-        RuntimeFlags(perm, scanning, lyricOffset, cacheLabel)
+        cachedAudioSizeFlow,
+        transientFlagsFlow
+    ) { perm, scanning, lyricOffset, cacheLabel, uiFlags ->
+        RuntimeFlags(perm, scanning, lyricOffset, cacheLabel, uiFlags)
     }
 
     private val metaBundleFlow = combine(
@@ -379,7 +387,11 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             isScanning = meta.flags.isScanning,
             sleepTimerRemainingSec = extras.overlay.sleepTimerSec,
             statusMessage = extras.overlay.statusMessage,
-            loginPromptReason = extras.overlay.loginPromptReason
+            loginPromptReason = extras.overlay.loginPromptReason,
+            showSplash = meta.flags.uiFlags.showSplash,
+            coverOnlyMode = meta.flags.uiFlags.coverOnlyMode,
+            authBusy = meta.flags.uiFlags.authBusy,
+            authError = meta.flags.uiFlags.authError
         )
     }.stateIn(
         scope = viewModelScope,
@@ -405,13 +417,14 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 }
         }
 
-        // 同步持久化通勤音效与跨音源响度均衡到后台 DSP 引擎
+        // 同步持久化通勤音效、跨音源响度均衡与四档音质到后台 DSP 引擎与播控器
         viewModelScope.launch {
             prefsRepo.preferencesFlow
-                .map { it.audioEffectPreset to it.volumeNormalization }
+                .map { Triple(it.audioEffectPreset, it.volumeNormalization, it.audioQualityTier) }
                 .distinctUntilChanged()
-                .collect { (preset, norm) ->
-                    AudioEffectBus.update(preset, norm)
+                .collect { (preset, norm, quality) ->
+                    AudioEffectBus.update(preset, norm, quality)
+                    playerController.setAudioQualityTier(quality)
                 }
         }
 
@@ -569,17 +582,22 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * 一键「换一批」：优先排布用户本地/网盘/自定义全曲，若开启「只听完整全曲」则彻底隐藏 30 秒试听片段。
+     * 一键「换一批」：并发拉取整首翻唱曲库 + 抖音/华语热歌榜，优先排布完整全曲与用户曲库；
+     * 若开启「只听完整全曲」或「整首翻唱」模式则彻底隐藏 30 秒原唱试听片段。
      */
     fun refreshPopularBatch(isInitialBoot: Boolean = false, avoidFirstId: String? = null) {
         viewModelScope.launch {
             isLoadingPopFlow.value = true
             val prefs = prefsRepo.preferencesFlow.first()
             val taste = tasteSnapshotFlow.value
+            val coverOnly = transientFlagsFlow.value.coverOnlyMode
             val userFullSongs = (customPlaylistSongsFlow.value + cloudSongsFlow.value + rawLocalSongsFlow.value)
                 .filterNot { it.isPreviewClip }
 
-            val onlineFetched = if (prefs.onlyFullTracks) {
+            val coverFetched = musicRepo.fetchFreshCoverBatch(perFeedLimit = if (coverOnly) 12 else 6)
+                .getOrDefault(emptyList())
+
+            val onlineFetched = if (prefs.onlyFullTracks || coverOnly) {
                 emptyList()
             } else {
                 val preferred = if (prefs.smartTasteRecommend) taste.topFavoredArtists else emptyList()
@@ -588,12 +606,14 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
             isLoadingPopFlow.value = false
 
             val baseCandidates = when {
-                prefs.onlyFullTracks && userFullSongs.isNotEmpty() -> userFullSongs
-                prefs.onlyFullTracks -> {
-                    // 用户尚未导入本地或网盘全曲时，用内置开放完整长曲兜底
-                    (musicRepo.loadBuiltInOpenFullSongs() + visibleSongsFlow.value).distinctBy { it.id }
+                coverOnly -> {
+                    if (coverFetched.isNotEmpty()) coverFetched
+                    else (userFullSongs + musicRepo.loadBuiltInOpenFullSongs()).distinctBy { it.id }
                 }
-                else -> userFullSongs + onlineFetched
+                prefs.onlyFullTracks -> {
+                    (userFullSongs + coverFetched + musicRepo.loadBuiltInOpenFullSongs()).distinctBy { it.id }
+                }
+                else -> (userFullSongs + coverFetched + onlineFetched).distinctBy { it.id }
             }
 
             if (baseCandidates.isNotEmpty()) {
@@ -605,41 +625,53 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                     artistScores = taste.artistScoreMap,
                     favoriteIds = favIds,
                     smartRankingEnabled = prefs.smartTasteRecommend,
-                    onlyFullTracks = prefs.onlyFullTracks,
+                    onlyFullTracks = prefs.onlyFullTracks || coverOnly,
                     avoidFirstId = avoidFirstId ?: playerController.state.value.currentSong?.id
                 )
                 if (combined.isEmpty()) {
                     showStatus("当前候选歌曲均已被过滤，可关闭「只听完整全曲」或在黑名单中恢复")
                     return@launch
                 }
-                combined.forEach { knownOnlineMap[it.id] = it }
-                popSongsFlow.value = combined
-                mandoPopSongsFlow.value = combined
-                popSearchResultsFlow.value = combined
+                // 默认模式下把一首整首翻唱放到首位，开屏即听完整长歌不中断
+                val ordered = if (!coverOnly && coverFetched.isNotEmpty()) {
+                    val firstCoverIdx = combined.indexOfFirst { !it.isPreviewClip }
+                    if (firstCoverIdx > 0) {
+                        val mutable = combined.toMutableList()
+                        val promoted = mutable.removeAt(firstCoverIdx)
+                        mutable.add(0, promoted)
+                        mutable
+                    } else combined
+                } else combined
 
-                val shouldAutoPlay = !isInitialBoot && isLoggedIn()
+                ordered.forEach { knownOnlineMap[it.id] = it }
+                popSongsFlow.value = ordered
+                mandoPopSongsFlow.value = ordered
+                popSearchResultsFlow.value = ordered
+
+                // 打开 App 后默认自动播放音乐（受 autoPlayOnLaunch 开关控制，不再被登录门禁阻断）
+                val shouldAutoPlay = if (isInitialBoot) prefs.autoPlayOnLaunch else true
                 if (!hasInitializedQueue || !isInitialBoot || playerController.state.value.queue.isEmpty()) {
                     hasInitializedQueue = true
                     activeChannelFlow.value = FeedChannel.PopSongs
                     playerController.setQueue(
-                        songs = combined,
+                        songs = ordered,
                         startIndex = 0,
                         startPositionMs = 0L,
                         autoPlay = shouldAutoPlay
                     )
-                    prefsRepo.saveLastPlayback(combined.first().id, 0L)
+                    prefsRepo.saveLastPlayback(ordered.first().id, 0L)
                 }
 
                 if (!isInitialBoot) {
                     val hint = when {
-                        prefs.onlyFullTracks && userFullSongs.isEmpty() ->
-                            "已开启只播完整全曲（导入本地 MP3 / 网盘 / 剪贴板歌单可扩充更多热歌）"
+                        coverOnly ->
+                            "已为你切换「整首翻唱」(${ordered.size} 首完整翻唱，告别 30 秒)"
                         prefs.onlyFullTracks ->
-                            "已为你刷新 ${combined.size} 首完整版全曲（已隐藏 30 秒片段）"
-                        userFullSongs.isNotEmpty() ->
-                            "已优先排入你的 ${userFullSongs.size} 首完整全曲 + 新鲜热榜"
+                            "已为你刷新 ${ordered.size} 首完整版全曲（已隐藏 30 秒片段）"
+                        coverFetched.isNotEmpty() ->
+                            "已混入 ${coverFetched.size} 首整首翻唱 + 新鲜流行热榜"
                         else ->
-                            "已为你换上全新一批热门流行歌 (${combined.size} 首)"
+                            "已为你换上全新一批热门流行歌 (${ordered.size} 首)"
                     }
                     showStatus(hint)
                 }
@@ -651,7 +683,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                         hasInitializedQueue = true
                         popSongsFlow.value = localOrDemo
                         popSearchResultsFlow.value = localOrDemo
-                        playerController.setQueue(localOrDemo, 0, autoPlay = false)
+                        playerController.setQueue(localOrDemo, 0, autoPlay = prefs.autoPlayOnLaunch)
                     }
                 }
                 if (!isInitialBoot) {
@@ -701,33 +733,111 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // ==================== 登录门禁与账号管理 ====================
+    // ==================== 启动页、翻唱模式、账号认证与音质切换 ====================
+
+    fun dismissSplash() {
+        transientFlagsFlow.value = transientFlagsFlow.value.copy(showSplash = false)
+    }
+
+    fun toggleCoverOnlyMode() {
+        val next = !transientFlagsFlow.value.coverOnlyMode
+        transientFlagsFlow.value = transientFlagsFlow.value.copy(coverOnlyMode = next)
+        refreshPopularBatch(isInitialBoot = false)
+    }
 
     private fun isLoggedIn(): Boolean = uiState.value.preferences.account.isLoggedIn
 
-    /**
-     * 听歌门禁检查：未登录时弹出微信/QQ/手机号登录窗口，登录完成后自动继续刚才的播放意图。
-     */
-    private fun requireLoginForPlayback(
-        reason: String = "登录后即可畅听在线流行歌曲与专属歌单",
+    private fun requireLoginForFeature(
+        reason: String,
         actionAfterLogin: () -> Unit
     ) {
         if (isLoggedIn()) {
             actionAfterLogin()
         } else {
             pendingAfterLoginAction = actionAfterLogin
+            transientFlagsFlow.value = transientFlagsFlow.value.copy(authError = null)
             loginPromptReasonFlow.value = reason
         }
     }
 
-    fun openLoginSheet(reason: String = "支持微信、QQ、手机号登录，解锁专属听歌体验") {
+    fun openLoginSheet(reason: String = "支持开源 JWT、GitHub 直连、QQ 头像与手机号登录") {
         pendingAfterLoginAction = null
+        transientFlagsFlow.value = transientFlagsFlow.value.copy(authError = null)
         loginPromptReasonFlow.value = reason
     }
 
     fun dismissLoginSheet() {
         pendingAfterLoginAction = null
+        transientFlagsFlow.value = transientFlagsFlow.value.copy(authError = null, authBusy = false)
         loginPromptReasonFlow.value = null
+    }
+
+    fun clearAuthError() {
+        transientFlagsFlow.value = transientFlagsFlow.value.copy(authError = null)
+    }
+
+    private suspend fun finalizeAccountLogin(account: UserAccount) {
+        prefsRepo.saveAccount(account)
+        transientFlagsFlow.value = transientFlagsFlow.value.copy(authBusy = false, authError = null)
+        loginPromptReasonFlow.value = null
+        showStatus("${account.provider?.label ?: "账号"}登录成功，欢迎回来 ${account.accountName}")
+        val pending = pendingAfterLoginAction
+        pendingAfterLoginAction = null
+        pending?.invoke()
+    }
+
+    fun loginWithGitHub(username: String, pat: String) {
+        viewModelScope.launch {
+            transientFlagsFlow.value = transientFlagsFlow.value.copy(authBusy = true, authError = null)
+            authRepo.loginWithGitHub(username, pat)
+                .onSuccess { finalizeAccountLogin(it) }
+                .onFailure { err ->
+                    transientFlagsFlow.value = transientFlagsFlow.value.copy(
+                        authBusy = false,
+                        authError = err.message ?: "GitHub 登录失败"
+                    )
+                }
+        }
+    }
+
+    fun loginWithJwtAccount(username: String, password: String) {
+        viewModelScope.launch {
+            transientFlagsFlow.value = transientFlagsFlow.value.copy(authBusy = true, authError = null)
+            authRepo.loginWithJwtAccount(username, password)
+                .onSuccess { finalizeAccountLogin(it) }
+                .onFailure { err ->
+                    transientFlagsFlow.value = transientFlagsFlow.value.copy(
+                        authBusy = false,
+                        authError = err.message ?: "账号或密码错误"
+                    )
+                }
+        }
+    }
+
+    fun registerLocalJwtAccount(username: String, password: String, nickname: String) {
+        viewModelScope.launch {
+            transientFlagsFlow.value = transientFlagsFlow.value.copy(authBusy = true, authError = null)
+            authRepo.registerLocalJwtAccount(username, password, nickname)
+                .onSuccess { finalizeAccountLogin(it) }
+                .onFailure { err ->
+                    transientFlagsFlow.value = transientFlagsFlow.value.copy(
+                        authBusy = false,
+                        authError = err.message ?: "注册失败"
+                    )
+                }
+        }
+    }
+
+    fun loginWithQq(qqNumber: String, nickname: String) {
+        viewModelScope.launch {
+            authRepo.verifyQqAndBuildAccount(qqNumber, nickname)
+                .onSuccess { finalizeAccountLogin(it) }
+                .onFailure { err ->
+                    transientFlagsFlow.value = transientFlagsFlow.value.copy(
+                        authError = err.message ?: "QQ 号格式无效"
+                    )
+                }
+        }
     }
 
     fun completeLogin(provider: LoginProvider, displayName: String, identifier: String) {
@@ -737,24 +847,49 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
                 provider = provider,
                 accountName = displayName.trim(),
                 maskedIdentifier = identifier.trim(),
-                loginTimestampMs = System.currentTimeMillis()
+                loginTimestampMs = System.currentTimeMillis(),
+                authTokenSummary = "本地演示登录态"
             )
-            prefsRepo.saveAccount(account)
-            loginPromptReasonFlow.value = null
-            showStatus("${provider.label}登录成功，欢迎回来 $displayName")
-
-            val pending = pendingAfterLoginAction
-            pendingAfterLoginAction = null
-            pending?.invoke()
+            finalizeAccountLogin(account)
         }
     }
 
     fun logout() {
         viewModelScope.launch {
-            playerController.pause()
             prefsRepo.clearAccount()
             pendingAfterLoginAction = null
-            showStatus("已退出登录，听歌前请重新登录")
+            if (uiState.value.preferences.audioQualityTier == AudioQualityTier.MASTER_SPATIAL) {
+                prefsRepo.setAudioQualityTier(AudioQualityTier.HIGH_HQ)
+                AudioEffectBus.update(qualityTier = AudioQualityTier.HIGH_HQ)
+                playerController.setAudioQualityTier(AudioQualityTier.HIGH_HQ)
+            }
+            showStatus("已退出登录，基础畅听不受影响")
+        }
+    }
+
+    fun setAudioQualityTier(tier: AudioQualityTier) {
+        if (tier.requiresLogin && !isLoggedIn()) {
+            requireLoginForFeature("登录后即可免费解锁「${tier.displayName}」环绕声场音质") {
+                applyAudioQualityTierInternal(tier)
+            }
+            return
+        }
+        applyAudioQualityTierInternal(tier)
+    }
+
+    private fun applyAudioQualityTierInternal(tier: AudioQualityTier) {
+        viewModelScope.launch {
+            prefsRepo.setAudioQualityTier(tier)
+            AudioEffectBus.update(qualityTier = tier)
+            playerController.setAudioQualityTier(tier)
+            showStatus("已切换音质：${tier.displayName} (${tier.shortBadge})")
+        }
+    }
+
+    fun setAutoPlayOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoPlayOnLaunch(enabled)
+            showStatus(if (enabled) "已开启打开 App 自动播放音乐" else "已关闭启动自动播放")
         }
     }
 
@@ -889,15 +1024,8 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         if (stations.isEmpty()) return
         selectedTabFlow.value = RootTab.DISCOVER
         activeChannelFlow.value = FeedChannel.OnlineRadio
-        if (isLoggedIn()) {
-            playerController.setQueue(songs = stations, startIndex = 0, autoPlay = true)
-            showStatus("已开启 24h 连续华语流行广播 · 全程完整歌曲不中断（上下滑切台）")
-        } else {
-            playerController.setQueue(songs = stations, startIndex = 0, autoPlay = false)
-            requireLoginForPlayback("登录后即可收听 24h 连续华语流行广播") {
-                playerController.setQueue(songs = stations, startIndex = 0, autoPlay = true)
-            }
-        }
+        playerController.setQueue(songs = stations, startIndex = 0, autoPlay = true)
+        showStatus("已开启 24h 连续华语流行广播 · 全程完整歌曲不中断（上下滑切台）")
     }
 
     fun setOnlyFullTracks(enabled: Boolean) {
@@ -1151,10 +1279,7 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
     private fun applySceneQueue(songs: List<Song>, channel: FeedChannel) {
         if (songs.isEmpty()) return
         activeChannelFlow.value = channel
-        playerController.setQueue(songs = songs, startIndex = 0, autoPlay = isLoggedIn())
-        if (!isLoggedIn()) {
-            showStatus("已切到「${channel.label}」，点播放并登录后即可收听")
-        }
+        playerController.setQueue(songs = songs, startIndex = 0, autoPlay = true)
     }
 
     fun selectChannel(channel: FeedChannel) {
@@ -1202,59 +1327,36 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         } else {
             songs.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
         }
-        // 已登录时切换频道直接开播；未登录时仅预览列表，点播时触发登录拦截
-        playerController.setQueue(songs = songs, startIndex = keepIndex, autoPlay = isLoggedIn())
+        // 切换频道直接开播，免登录门禁
+        playerController.setQueue(songs = songs, startIndex = keepIndex, autoPlay = true)
     }
 
     fun playSongFromList(songs: List<Song>, targetSong: Song, channel: FeedChannel) {
         if (songs.isEmpty()) return
         songs.forEach { knownOnlineMap[it.id] = it }
-        requireLoginForPlayback("请先登录账号，即可播放《${targetSong.title}》") {
-            val index = songs.indexOfFirst { it.id == targetSong.id }.coerceAtLeast(0)
-            activeChannelFlow.value = channel
-            playerController.setQueue(songs = songs, startIndex = index, autoPlay = true)
-            selectedTabFlow.value = RootTab.DISCOVER
-        }
+        val index = songs.indexOfFirst { it.id == targetSong.id }.coerceAtLeast(0)
+        activeChannelFlow.value = channel
+        playerController.setQueue(songs = songs, startIndex = index, autoPlay = true)
+        selectedTabFlow.value = RootTab.DISCOVER
     }
 
     fun selectTrackAt(index: Int, autoPlay: Boolean = true) {
-        if (autoPlay && !isLoggedIn()) {
-            // 未登录上下滑切歌：先切到该封面预览并弹出登录门禁，登录成功后立刻开播
-            playerController.selectTrackAt(index, autoPlay = false)
-            requireLoginForPlayback("登录后即可自动播放当前流行歌曲") {
-                playerController.selectTrackAt(index, autoPlay = true)
-            }
-        } else {
-            playerController.selectTrackAt(index, autoPlay)
-        }
+        playerController.selectTrackAt(index, autoPlay)
     }
 
     fun togglePlayPause() {
-        requireLoginForPlayback("听歌前请先登录（支持微信、QQ、手机号）") {
-            playerController.togglePlayPause()
-        }
+        playerController.togglePlayPause()
     }
 
     fun nextTrack() {
-        requireLoginForPlayback("登录后即可切歌并畅听流行曲库") {
-            playerController.next()
-        }
+        playerController.next()
     }
 
     fun previousTrack() {
-        requireLoginForPlayback("登录后即可切歌并畅听流行曲库") {
-            playerController.previous()
-        }
+        playerController.previous()
     }
 
     fun seekTo(positionMs: Long) {
-        if (!isLoggedIn()) {
-            requireLoginForPlayback("登录后即可播放并自由拖动进度条") {
-                playerController.togglePlayPause()
-                playerController.seekTo(positionMs)
-            }
-            return
-        }
         playerController.seekTo(positionMs)
     }
 
@@ -1720,11 +1822,19 @@ class FizzFlowViewModel(application: Application) : AndroidViewModel(application
         val topFavoredArtists: List<String> = emptyList()
     )
 
+    private data class UiTransientFlags(
+        val showSplash: Boolean = true,
+        val coverOnlyMode: Boolean = false,
+        val authBusy: Boolean = false,
+        val authError: String? = null
+    )
+
     private data class RuntimeFlags(
         val hasPermission: Boolean,
         val isScanning: Boolean,
         val lyricOffsetMs: Long,
-        val cachedAudioSizeLabel: String
+        val cachedAudioSizeLabel: String,
+        val uiFlags: UiTransientFlags
     )
 
     private data class MetaBundle(

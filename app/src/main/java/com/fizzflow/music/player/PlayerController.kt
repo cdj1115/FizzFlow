@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.fizzflow.music.model.AudioQualityTier
 import com.fizzflow.music.model.PlaybackRepeatMode
 import com.fizzflow.music.model.PlaybackVibePreset
 import com.fizzflow.music.model.Song
@@ -66,6 +67,7 @@ class PlayerController(
 
     private var smoothFadeEnabled: Boolean = true
     private var activeVibePreset: PlaybackVibePreset = PlaybackVibePreset.ORIGINAL
+    private var activeQualityTier: AudioQualityTier = AudioQualityTier.HIGH_HQ
 
     private var errorTrackId: String? = null
     private var currentTrackRetryCount: Int = 0
@@ -182,6 +184,7 @@ class PlayerController(
                 controller = built
                 built.addListener(playerListener)
                 applyRepeatModeToPlayer(_state.value.repeatMode)
+                applyQualityTrackParams(built)
                 applyPlaybackParameters()
                 _state.update { it.copy(isConnected = true) }
 
@@ -340,6 +343,48 @@ class PlayerController(
     fun setVibePreset(preset: PlaybackVibePreset) {
         activeVibePreset = preset
         applyPlaybackParameters()
+    }
+
+    /**
+     * 动态切换四档音质：同时驱动 TrackSelection maxAudioBitrate 与流地址优选热切（保持播放进度不断流）。
+     */
+    fun setAudioQualityTier(tier: AudioQualityTier) {
+        val prevTier = activeQualityTier
+        activeQualityTier = tier
+        val ctrl = controller ?: return
+        applyQualityTrackParams(ctrl)
+
+        if (prevTier == tier) return
+        val cur = _state.value.currentSong ?: return
+        val prevResolved = AudioQualityStreamResolver.resolveStreamUri(cur.mediaUri, prevTier)
+        val nextResolved = AudioQualityStreamResolver.resolveStreamUri(cur.mediaUri, tier)
+        if (prevResolved != nextResolved) {
+            val idx = ctrl.currentMediaItemIndex
+            if (idx in 0 until ctrl.mediaItemCount) {
+                val resumePos = if (cur.isLiveStream) 0L else ctrl.currentPosition.coerceAtLeast(0L)
+                val wasPlaying = ctrl.isPlaying || ctrl.playWhenReady
+                runCatching {
+                    ctrl.replaceMediaItem(idx, cur.toMediaItem())
+                    ctrl.seekTo(idx, resumePos)
+                    ctrl.prepare()
+                    ctrl.playWhenReady = wasPlaying
+                }
+            }
+        }
+    }
+
+    private fun applyQualityTrackParams(ctrl: MediaController) {
+        runCatching {
+            val maxBps = if (activeQualityTier == AudioQualityTier.MASTER_SPATIAL) {
+                Int.MAX_VALUE
+            } else {
+                activeQualityTier.maxBitrateBps
+            }
+            ctrl.trackSelectionParameters = ctrl.trackSelectionParameters
+                .buildUpon()
+                .setMaxAudioBitrate(maxBps)
+                .build()
+        }
     }
 
     /**
@@ -647,9 +692,10 @@ class PlayerController(
             metadataBuilder.setArtworkUri(Uri.parse(uriStr))
         }
 
+        val resolvedUri = AudioQualityStreamResolver.resolveStreamUri(mediaUri, activeQualityTier)
         return MediaItem.Builder()
             .setMediaId(id)
-            .setUri(Uri.parse(mediaUri))
+            .setUri(Uri.parse(resolvedUri))
             .setMediaMetadata(metadataBuilder.build())
             .build()
     }

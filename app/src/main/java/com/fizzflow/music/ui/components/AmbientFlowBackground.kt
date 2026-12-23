@@ -15,8 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.dp
 import com.fizzflow.music.model.BackgroundStyle
 import com.fizzflow.music.ui.theme.AmbientPalette
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -138,6 +141,45 @@ fun AmbientFlowBackground(
                 radius = w * 0.86f,
                 center = orb2Center
             )
+
+            // 底部 3 层极柔潮汐星轨海平线（云汐标志性视觉语言）
+            val tideLayers = listOf(
+                Triple(0.84f, 11.dp.toPx(), Color(0xFFFF6B9D).copy(alpha = 0.06f)),
+                Triple(0.88f, 9.dp.toPx(), Color(0xFF8B5CF6).copy(alpha = 0.055f)),
+                Triple(0.92f, 7.dp.toPx(), Color(0xFF06D6A0).copy(alpha = 0.065f))
+            )
+            tideLayers.forEachIndexed { idx, (yFrac, amp, color) ->
+                val baseY = h * yFrac
+                val wavePath = Path().apply {
+                    moveTo(0f, h)
+                    lineTo(0f, baseY)
+                    var x = 0f
+                    val step = 28f
+                    while (x <= w + step) {
+                        val theta = (x / w) * 2.0 * PI + phase * (0.7f + idx * 0.25f) + idx * 1.4
+                        val y = baseY + (sin(theta) * amp * driftScale).toFloat()
+                        lineTo(x, y)
+                        x += step
+                    }
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(path = wavePath, color = color)
+            }
+
+            // 12 颗微光浮尘星粒，营造静谧夜听潮汐感
+            for (i in 0 until 12) {
+                val seedX = ((i * 73 + 19) % 100) / 100f
+                val seedY = ((i * 41 + 11) % 72) / 100f + 0.06f
+                val driftY = (sin(phase * (0.5f + (i % 3) * 0.2f) + i) * 10.dp.toPx() * driftScale).toFloat()
+                val twinkle = 0.14f + 0.16f * ((sin(phase * 1.5f + i * 2.1f) + 1f) * 0.5f)
+                val starColor = if (i % 2 == 0) primaryGlow else secondaryGlow
+                drawCircle(
+                    color = starColor.copy(alpha = twinkle),
+                    radius = (1.3f + (i % 3) * 0.7f).dp.toPx(),
+                    center = Offset(w * seedX, h * seedY + driftY)
+                )
+            }
 
             drawRect(
                 brush = Brush.verticalGradient(
